@@ -131,15 +131,15 @@ func (pm *participantsMgr) DetachFromChannel(ctx context.Context, uid string, ci
 
 func (pm *participantsMgr) AcquireVoiceChannelLock(cid pomomo.VoiceChannelID) func() {
 	pm.cache.mu.Lock()
-	defer pm.cache.mu.Unlock()
-
 	// create if not exists
 	if _, exists := pm.cache.locks[cid]; !exists {
 		var lock sync.Mutex
 		pm.cache.locks[cid] = &lock
 	}
-
 	l := pm.cache.locks[cid]
+	// don't hold cache.mu while waiting - the lock holder needs it for Get/GetAll/Insert/Delete
+	pm.cache.mu.Unlock()
+
 	l.Lock()
 	return l.Unlock
 }

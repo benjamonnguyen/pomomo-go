@@ -459,7 +459,16 @@ func JoinSession(ctx context.Context, sessionManager SessionManager, a Autoshush
 		}
 	}
 
-	// Insert participant
+	// Insert participant - under the channel lock so it can't land after the session's cleanup has run
+	unlock := pp.AcquireVoiceChannelLock(session.Record.VoiceCID)
+	if !sessionManager.HasSession(string(id.TextCID)) {
+		unlock()
+		log.Debug("session ended while joining", "userID", userID, "sid", session.ID)
+		if _, err := followup(TextDisplay(fmt.Sprintf("This session has already ended. Start a new one with `/%s`.", pomomo.StartCommand.Name))); err != nil {
+			log.Error(err)
+		}
+		return true
+	}
 	participant, err := pp.Insert(ctx, pomomo.ParticipantRecord{
 		SessionID:  session.ID,
 		GuildID:    session.Record.GuildID,
@@ -468,6 +477,7 @@ func JoinSession(ctx context.Context, sessionManager SessionManager, a Autoshush
 		IsMuted:    vs.Mute,
 		IsDeafened: vs.Deaf,
 	})
+	unlock()
 	if err != nil {
 		log.Error("failed to insert participant", "err", err)
 		if _, err := followup(TextDisplay(defaultErrorMsg)); err != nil {

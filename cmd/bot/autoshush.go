@@ -89,7 +89,14 @@ func (a *autoshusher) Autoshush(ctx context.Context, participants []models.Parti
 		}
 		wg.Wait()
 		go func() {
+			// the session may have ended and restored voice states since participants were read
+			unlock := a.pm.AcquireVoiceChannelLock(curr.Record.VoiceCID)
+			defer unlock()
 			for _, p := range toUpdate {
+				if a.pm.Get(p.Record.UserID, p.Record.VoiceCID) == (models.Participant{}) {
+					log.Debug("skipped shush for removed participant", "sid", p.Record.SessionID, "uid", p.Record.UserID)
+					continue
+				}
 				if err := updateVoiceState(ctx, a.vs, !curr.Settings.NoMute, !curr.Settings.NoDeafen, p); err != nil {
 					logRestErr("failed to shush participant", err, "sid", p.Record.SessionID, "uid", p.Record.UserID)
 				}
