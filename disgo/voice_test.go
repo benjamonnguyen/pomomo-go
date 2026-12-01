@@ -75,7 +75,7 @@ func TestAdapterGetVoiceState(t *testing.T) {
 	caches.AddVoiceState(discord.VoiceState{GuildID: 555, UserID: 666, ChannelID: &cid, GuildMute: true})
 	a := NewAdapter(nil, caches, nil)
 
-	if _, err := a.GetVoiceState("555", "666"); err == nil || errors.Is(err, ErrVoiceStateNotFound) {
+	if _, err := a.GetVoiceState("555", "666"); !errors.Is(err, ErrGuildNotLoaded) {
 		t.Errorf("guild not loaded yet shouldn't report member as out of voice, got %v", err)
 	}
 	caches.AddGuild(discord.CacheGuild{Guild: discord.Guild{ID: 555}})

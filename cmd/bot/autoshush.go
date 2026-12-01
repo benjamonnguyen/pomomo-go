@@ -67,6 +67,11 @@ func (a *autoshusher) Autoshush(ctx context.Context, participants []models.Parti
 					log.Info("detached participant no longer in voice", "sid", p.Record.SessionID, "uid", p.Record.UserID)
 					return
 				}
+				if errors.Is(err, disgo.ErrGuildNotLoaded) {
+					// expected right after a restart or during a guild outage
+					log.Warn("skipped voice state sync - guild not loaded", "sid", p.Record.SessionID, "uid", p.Record.UserID)
+					return
+				}
 				if err != nil {
 					log.Error("failed GetVoiceState", "err", err, "sid", p.Record.SessionID, "uid", p.Record.UserID)
 					return

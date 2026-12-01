@@ -100,6 +100,24 @@ func RestoreParticipantVoiceStateOnChannelJoin(ctx context.Context, vs VoiceStat
 	return false
 }
 
+// StartingUp asks the user to retry until restored sessions are loaded, instead of answering "session not found".
+func StartingUp(restored <-chan struct{}, dm DiscordMessenger, it discord.Interaction) bool {
+	select {
+	case <-restored:
+		return false
+	default:
+	}
+	followup, err := dm.DeferMessageCreate(it, true)
+	if err != nil {
+		log.Error(err)
+		return true
+	}
+	if _, err := followup(TextDisplay("Pomomo is starting up. Try again in a few seconds.")); err != nil {
+		log.Error(err)
+	}
+	return true
+}
+
 // channelMention renders as a clickable link to the channel.
 func channelMention(cid pomomo.VoiceChannelID) string {
 	return "<#" + string(cid) + ">"

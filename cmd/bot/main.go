@@ -263,6 +263,9 @@ func main() {
 		wg.Wait()
 	})
 
+	// closed once sessions and participants are restored - events before then would miss them
+	restored := make(chan struct{})
+
 	// discord event hooks
 	cl.AddEventListeners(
 		bot.NewListenerFunc(func(e *events.GuildJoin) {
@@ -270,21 +273,34 @@ func main() {
 		}),
 		bot.NewListenerFunc(func(e *events.GuildLeave) {
 			log.Info("removed from guild", "gid", e.GuildID)
+			select {
+			case <-restored:
+			case <-topCtx.Done():
+				return
+			}
 			// removed from guild - no more voice state or interaction events for its sessions
 			if err := sessionManager.EndGuildSessions(topCtx, e.GuildID.String()); err != nil {
 				log.Error("failed to end sessions on guild leave", "gid", e.GuildID, "err", err)
 			}
 		}),
 		bot.NewListenerFunc(func(u *events.GuildVoiceStateUpdate) {
+			// a leave before the participant cache is restored would be missed (events are async, so waiting is fine)
+			select {
+			case <-restored:
+			case <-topCtx.Done():
+				return
+			}
 			_ = RestoreParticipantVoiceStateOnChannelJoin(topCtx, discordAdapter, pm, u) ||
 				RemoveParticipantOnVoiceChannelLeave(topCtx, discordAdapter, pm, u)
 		}),
 		bot.NewListenerFunc(func(e *events.ApplicationCommandInteractionCreate) {
-			_ = StartSession(topCtx, sessionManager, dm, discordAdapter, cl.Rest, e) ||
-				Stats(topCtx, statsRepo, discordAdapter, dm, e)
+			_ = Stats(topCtx, statsRepo, discordAdapter, dm, e) ||
+				StartingUp(restored, dm, e.ApplicationCommandInteraction) ||
+				StartSession(topCtx, sessionManager, dm, discordAdapter, cl.Rest, e)
 		}),
 		bot.NewListenerFunc(func(e *events.ComponentInteractionCreate) {
-			_ = SkipInterval(topCtx, sessionManager, dm, e) ||
+			_ = StartingUp(restored, dm, e.ComponentInteraction) ||
+				SkipInterval(topCtx, sessionManager, dm, e) ||
 				EndSession(topCtx, sessionManager, dm, e) ||
 				JoinSession(topCtx, sessionManager, autoshusher, pm, dm, discordAdapter, e)
 		}),
@@ -306,10 +322,13 @@ func main() {
 		log.Fatal("Error opening connection", "err", err)
 	}
 	openTimeoutC()
+	// restored sessions shush participants right away, which needs the guilds' voice states
+	waitForGuilds(topCtx, cl.Caches, guildsReadyTimeout)
 	initTimeout, initTimeoutC := context.WithTimeout(topCtx, 10*time.Second)
 	panicif(pm.RestoreCache(initTimeout))
 	panicif(sessionManager.RestoreSessions(initTimeout))
 	initTimeoutC()
+	close(restored)
 	go pruneDetachedParticipants(topCtx, pm)
 	log.Info(botName + " running. Press CTRL-C to exit.")
 
@@ -345,6 +364,28 @@ func main() {
 	if shutdownTimeout.Err() != context.Canceled {
 		log.Error("failed to shut down gracefully", "err", shutdownTimeout.Err())
 	}
+}
+
+// guildsReadyTimeout bounds the wait for GUILD_CREATEs after the gateway opens; unavailable guilds may never arrive.
+const guildsReadyTimeout = 30 * time.Second
+
+// waitForGuilds waits until every guild from READY has been loaded, or timeout.
+func waitForGuilds(ctx context.Context, caches cache.Caches, timeout time.Duration) {
+	start := time.Now()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for caches.UnreadyGuildsLen() > 0 {
+		if time.Since(start) > timeout {
+			log.Warn("guilds still not loaded - restoring anyway", "unready", caches.UnreadyGuildsLen())
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+	log.Info("guilds loaded", "cnt", caches.GuildsLen(), "took", time.Since(start).Round(time.Millisecond))
 }
 
 // detachedParticipantTTL is how long a detached participant's voice state is kept for restoring on their next join.

@@ -31,6 +31,9 @@ const (
 // ErrVoiceStateNotFound means the member isn't connected to voice in a loaded guild.
 var ErrVoiceStateNotFound = errors.New("voice state not found")
 
+// ErrGuildNotLoaded means the guild's GUILD_CREATE (with its voice states) hasn't arrived yet, e.g. right after startup.
+var ErrGuildNotLoaded = errors.New("guild not loaded")
+
 // Adapter implements voice state and audio operations on disgo.
 // Voice connections are kept per guild and reused across alerts.
 type Adapter struct {
@@ -83,7 +86,7 @@ func (a *Adapter) GetVoiceState(gid, uid string) (pomomo.VoiceState, error) {
 	}
 	// voice states only arrive with GUILD_CREATE - don't report a member as out of voice before then
 	if _, ok := a.caches.Guild(ids[0]); !ok || a.caches.IsGuildUnready(ids[0]) || a.caches.IsGuildUnavailable(ids[0]) {
-		return pomomo.VoiceState{}, fmt.Errorf("guild %s not loaded", gid)
+		return pomomo.VoiceState{}, fmt.Errorf("%w: %s", ErrGuildNotLoaded, gid)
 	}
 	vs, ok := a.caches.VoiceState(ids[0], ids[1])
 	if !ok || vs.ChannelID == nil {
