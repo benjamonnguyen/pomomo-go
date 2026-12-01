@@ -30,7 +30,7 @@ import (
 	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/disgo/sharding"
 	"github.com/disgoorg/disgo/voice"
-	_ "modernc.org/sqlite"
+	msqlite "modernc.org/sqlite"
 )
 
 //go:embed migrations/*.sql
@@ -43,6 +43,17 @@ const (
 	RepoURL = "https://github.com/benjamonnguyen/pomomo-go"
 	Version = "0.0.0"
 )
+
+// sqliteBusyTimeout is how long a write waits on another connection's lock before failing with SQLITE_BUSY.
+const sqliteBusyTimeout = 5 * time.Second
+
+func init() {
+	// deadsimple opens the db url as a file path, so pragmas can't go in the DSN - set them on each connection
+	msqlite.RegisterConnectionHook(func(conn msqlite.ExecQuerierContext, _ string) error {
+		_, err := conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA busy_timeout = %d", sqliteBusyTimeout.Milliseconds()), nil)
+		return err
+	})
+}
 
 func main() {
 	// config

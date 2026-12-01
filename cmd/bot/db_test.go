@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -36,6 +37,32 @@ func TestMigrations(t *testing.T) {
 	}
 	if _, err := db.ExecContext(t.Context(), "SELECT id, guild_id, user_id, session_id, pomodoro, duration, completed_at FROM focus_intervals"); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestConcurrentWritesWaitForLock(t *testing.T) {
+	_, dbGetter := newTestDB(t)
+	ctx := t.Context()
+	db := dbGetter(ctx).(*sql.DB)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO focus_intervals (id, guild_id, user_id, session_id, pomodoro, duration, completed_at) VALUES ('a', 'g', 'u', 's', 1, 60, 0)"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		// another connection, since tx holds one
+		_, err := db.ExecContext(ctx, "INSERT INTO focus_intervals (id, guild_id, user_id, session_id, pomodoro, duration, completed_at) VALUES ('b', 'g', 'u', 's', 2, 60, 0)")
+		done <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("write should wait for the lock instead of failing, got %v", err)
 	}
 }
 
@@ -244,7 +271,7 @@ func TestUpdateSessionCreditsAttachedParticipants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the update loop's first tick starts the first pomodoro - wait so test writes don't race it (no busy_timeout)
+	// the update loop's first tick starts the first pomodoro - wait so test writes don't race it
 	for deadline := time.Now().Add(time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if s, _ := m.sm.GetSession("t"); s.Record.CurrentInterval == pomomo.PomodoroInterval {
 			break
