@@ -20,9 +20,6 @@ FROM alpine:3.21
 
 WORKDIR /app
 
-# Install runtime dependencies
-RUN apk add --no-cache ffmpeg
-
 # Copy binary from builder
 COPY --from=build /app/bot ./bot
 

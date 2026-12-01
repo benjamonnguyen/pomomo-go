@@ -1,0 +1,11 @@
+# The build context is the parent directory (for the deadsimple replace), so send only these two repos.
+# BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile instead of the context's .dockerignore.
+*
+!deadsimple
+!pomomo-go
+**/.git
+**/.jj
+**/*.db
+pomomo-go/bin
+pomomo-go/backups
+pomomo-go/milestones
