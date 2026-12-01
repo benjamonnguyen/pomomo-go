@@ -160,7 +160,8 @@ func (m *sessionManager) RestoreSessions(ctx context.Context) error {
 	for i, sessionCtx := range sessionCtxs {
 		session := *toRestore[i]
 		if m.afterUpdate != nil {
-			m.afterUpdate(ctx, models.Session{}, session)
+			// parentCtx since voice alerts can outlast the init timeout; async so startup doesn't wait on voice
+			go m.afterUpdate(m.parentCtx, models.Session{}, session)
 		}
 		m.startUpdateLoop(sessionCtx, session.Record.TextCID)
 	}

@@ -79,7 +79,6 @@ func main() {
 
 	//
 	topCtx, topCtxC := context.WithCancel(context.Background())
-	initTimeout, initTimeoutC := context.WithTimeout(topCtx, 10*time.Second)
 
 	// db
 	log.Info("opening db", "url", dbURL)
@@ -278,18 +277,22 @@ func main() {
 	)
 
 	// start up
+	// identifies are spaced ~5s apart (max_concurrency 1), so each extra shard needs more time
+	openTimeout, openTimeoutC := context.WithTimeout(topCtx, 10*time.Second+time.Duration(max(len(shards)-1, 0))*6*time.Second)
 	if len(shards) > 0 {
 		// failed shards are only logged by the shard manager
-		panicif(cl.OpenShardManager(initTimeout))
+		panicif(cl.OpenShardManager(openTimeout))
 		for _, id := range shards {
 			if s := cl.ShardManager.Shard(id); s == nil || s.Status() != gateway.StatusReady {
 				log.Fatal("Error opening shard", "shardID", id, "shardCount", shardCnt)
 			}
 		}
 		log.Info("opened shards", "ids", shards, "count", shardCnt)
-	} else if err := cl.OpenGateway(initTimeout); err != nil {
+	} else if err := cl.OpenGateway(openTimeout); err != nil {
 		log.Fatal("Error opening connection", "err", err)
 	}
+	openTimeoutC()
+	initTimeout, initTimeoutC := context.WithTimeout(topCtx, 10*time.Second)
 	panicif(pm.RestoreCache(initTimeout))
 	panicif(sessionManager.RestoreSessions(initTimeout))
 	initTimeoutC()
