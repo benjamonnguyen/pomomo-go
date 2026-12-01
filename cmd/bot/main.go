@@ -117,7 +117,9 @@ func main() {
 	gatewayOpts := []gateway.ConfigOpt{
 		gateway.WithIntents(gateway.IntentGuilds, gateway.IntentGuildVoiceStates),
 	}
-	// sharded: one process runs several shards, e.g. shards 0,2 of 4 share a db
+	// sharded: one process runs several shards that share a db, e.g. shards 0,2,4 of 6.
+	// a guild's shard is (id >> 22) % count, so with an even count, even shards always get the guilds
+	// that were on shard 0 of 2 - keep the count even or the two dbs' guilds get split up
 	shards, err := parseShards(shardIDs, shardCnt)
 	panicif(err)
 	connOpt := bot.WithGatewayConfigOpts(gatewayOpts...)

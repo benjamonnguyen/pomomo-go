@@ -12,7 +12,7 @@ const (
 	DatabaseURLKey cfg.Key = "POMOMO_DB_URL"
 	BotNameKey     cfg.Key = "POMOMO_BOT_NAME"
 	BotTokenKey    cfg.Key = "POMOMO_BOT_TOKEN"
-	ShardIDsKey    cfg.Key = "POMOMO_SHARD_IDS" // comma-separated, e.g. "0,2"
+	ShardIDsKey    cfg.Key = "POMOMO_SHARD_IDS" // comma-separated, e.g. "0,2,4"
 	ShardCountKey  cfg.Key = "POMOMO_SHARD_COUNT"
 	LogLevelKey    cfg.Key = "POMOMO_LOG_LEVEL"
 	LogFileKey     cfg.Key = "POMOMO_LOG_FILE"
