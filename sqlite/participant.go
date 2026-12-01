@@ -174,6 +174,36 @@ func (r *participantRepo) DetachOrphanedParticipants(ctx context.Context) (int64
 	return res.RowsAffected()
 }
 
+// DeleteDetachedParticipants deletes participants detached since before and returns them.
+func (r *participantRepo) DeleteDetachedParticipants(ctx context.Context, before time.Time) ([]pomomo.ExistingParticipantRecord, error) {
+	db := r.dbGetter(ctx)
+	query := SelectAllParticipants + " WHERE voice_channel_id = '' AND updated_at < ?"
+	r.l.Debug("getting expired detached participants", "query", query, "before", before)
+	rows, err := db.QueryContext(ctx, query, before.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint
+
+	var expired []pomomo.ExistingParticipantRecord
+	for rows.Next() {
+		p, err := extractParticipant(rows)
+		if err != nil {
+			return nil, err
+		}
+		expired = append(expired, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, p := range expired {
+		if _, err := db.ExecContext(ctx, "DELETE FROM session_participants WHERE id = ?", p.ID); err != nil {
+			return nil, err
+		}
+	}
+	return expired, nil
+}
+
 func (r *participantRepo) GetParticipantByUser(ctx context.Context, guildID, userID string) (pomomo.ExistingParticipantRecord, error) {
 	if guildID == "" || userID == "" {
 		return pomomo.ExistingParticipantRecord{}, fmt.Errorf("provide guildID and userID")

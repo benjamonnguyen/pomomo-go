@@ -310,6 +310,7 @@ func main() {
 	panicif(pm.RestoreCache(initTimeout))
 	panicif(sessionManager.RestoreSessions(initTimeout))
 	initTimeoutC()
+	go pruneDetachedParticipants(topCtx, pm)
 	log.Info(botName + " running. Press CTRL-C to exit.")
 
 	// graceful shutdown
@@ -343,6 +344,27 @@ func main() {
 	<-shutdownTimeout.Done()
 	if shutdownTimeout.Err() != context.Canceled {
 		log.Error("failed to shut down gracefully", "err", shutdownTimeout.Err())
+	}
+}
+
+// detachedParticipantTTL is how long a detached participant's voice state is kept for restoring on their next join.
+const detachedParticipantTTL = 30 * 24 * time.Hour
+
+// pruneDetachedParticipants deletes expired detached participants now and then daily until ctx is done.
+func pruneDetachedParticipants(ctx context.Context, pm ParticipantsManager) {
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		if n, err := pm.PruneDetached(ctx, detachedParticipantTTL); err != nil {
+			log.Error("failed to prune detached participants", "err", err)
+		} else if n > 0 {
+			log.Info("pruned detached participants", "cnt", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 

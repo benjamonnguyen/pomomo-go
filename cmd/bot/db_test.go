@@ -419,3 +419,42 @@ func TestRestoreCacheDetachesOrphans(t *testing.T) {
 		t.Errorf("live session's participant should stay attached, got %+v", got)
 	}
 }
+
+func TestPruneDetached(t *testing.T) {
+	m := newTestManagers(t)
+	ctx := t.Context()
+	for _, uid := range []string{"old", "recent", "attached"} {
+		if _, err := m.pm.Insert(ctx, pomomo.ParticipantRecord{SessionID: "s", GuildID: "g", VoiceCID: "v", UserID: uid}); err != nil {
+			t.Fatal(err)
+		}
+		if uid != "attached" {
+			if _, err := m.pm.DetachFromChannel(ctx, "g", uid, "v"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := m.dbGetter(ctx).ExecContext(ctx, "UPDATE session_participants SET updated_at = ? WHERE user_id = 'old'", time.Now().Add(-31*24*time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := m.pm.PruneDetached(ctx, 30*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("expected 1 pruned, got %d", n)
+	}
+	if p := m.pm.Get("g", "old", ""); p != (models.Participant{}) {
+		t.Errorf("expired participant should be removed from the cache, got %+v", p)
+	}
+	if p := m.pm.Get("g", "recent", ""); p == (models.Participant{}) {
+		t.Error("recently detached participant should be kept")
+	}
+	if p := m.pm.Get("g", "attached", "v"); p == (models.Participant{}) {
+		t.Error("attached participant should be kept")
+	}
+	all, _ := sqlite.NewParticipantRepo(m.dbGetter, *log.Default()).GetAllParticipants(ctx)
+	if len(all) != 2 {
+		t.Errorf("expected 2 participants left in the db, got %d", len(all))
+	}
+}

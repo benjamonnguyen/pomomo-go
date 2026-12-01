@@ -21,6 +21,7 @@ type ParticipantsRepo interface {
 	GetAllParticipants(context.Context) ([]pomomo.ExistingParticipantRecord, error)
 	GetParticipantByUser(ctx context.Context, guildID, userID string) (pomomo.ExistingParticipantRecord, error)
 	DetachOrphanedParticipants(context.Context) (int64, error)
+	DeleteDetachedParticipants(ctx context.Context, before time.Time) ([]pomomo.ExistingParticipantRecord, error)
 }
 
 // ParticipantsManager adds caching and event hooks on top PartcipantsRepo
@@ -41,6 +42,8 @@ type ParticipantsManager interface {
 
 	// RestoreCache fetches active participants from repo; should be called after init
 	RestoreCache(context.Context) error
+	// PruneDetached deletes participants detached for longer than maxAge, e.g. users who never rejoined voice
+	PruneDetached(ctx context.Context, maxAge time.Duration) (int, error)
 }
 
 type participantsMgr struct {
@@ -233,6 +236,25 @@ func (pm *participantsMgr) RestoreCache(ctx context.Context) error {
 	log.Info("restored participantMgr cache", "cnt", len(records))
 
 	return nil
+}
+
+func (pm *participantsMgr) PruneDetached(ctx context.Context, maxAge time.Duration) (int, error) {
+	pm.cache.mu.Lock()
+	defer pm.cache.mu.Unlock()
+
+	var expired []pomomo.ExistingParticipantRecord
+	err := pm.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		expired, err = pm.repo.DeleteDetachedParticipants(ctx, time.Now().Add(-maxAge))
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range expired {
+		_, _ = pm.cache.remove("", p.GuildID, p.UserID) // may not be cached
+	}
+	return len(expired), nil
 }
 
 func (pm *participantsMgr) Delete(ctx context.Context, id pomomo.ParticipantID) error {
