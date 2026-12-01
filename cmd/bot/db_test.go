@@ -33,7 +33,7 @@ func newTestDB(t *testing.T) (transactor.Transactor, txStdLib.DBGetter) {
 func TestMigrations(t *testing.T) {
 	_, dbGetter := newTestDB(t)
 	db := dbGetter(t.Context())
-	if _, err := db.ExecContext(t.Context(), "SELECT completed_pomodoros, skips FROM sessions"); err != nil {
+	if _, err := db.ExecContext(t.Context(), "SELECT completed_pomodoros, skips, downtime FROM sessions"); err != nil {
 		t.Error(err)
 	}
 	if _, err := db.ExecContext(t.Context(), "SELECT id, guild_id, user_id, session_id, pomodoro, duration, completed_at FROM focus_intervals"); err != nil {
@@ -456,5 +456,43 @@ func TestPruneDetached(t *testing.T) {
 	all, _ := sqlite.NewParticipantRepo(m.dbGetter, *log.Default()).GetAllParticipants(ctx)
 	if len(all) != 2 {
 		t.Errorf("expected 2 participants left in the db, got %d", len(all))
+	}
+}
+
+func TestRestoreSessionsExcludesDowntime(t *testing.T) {
+	m := newTestManagers(t)
+	ctx := t.Context()
+	inserted, err := m.repo.InsertSession(ctx, pomomo.SessionRecord{
+		GuildID: "g", TextCID: "t", VoiceCID: "v", MessageID: "m",
+		IntervalStartedAt: time.Now().Add(-5 * time.Minute), TimeRemainingAtStart: 20 * time.Minute,
+		CurrentInterval: pomomo.PomodoroInterval, Status: pomomo.SessionRunning,
+		Downtime: time.Minute, // from an earlier restart
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := testSettings
+	settings.SessionID = inserted.ID
+	if _, err := m.repo.InsertSettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	// started an hour ago, last seen live 10 minutes ago
+	if _, err := m.dbGetter(ctx).ExecContext(ctx, "UPDATE sessions SET created_at = ?, updated_at = ? WHERE id = ?",
+		time.Now().Add(-time.Hour).Unix(), time.Now().Add(-10*time.Minute).Unix(), inserted.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.sm.RestoreSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.sm.GetSession("t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Elapsed().Round(time.Minute); got != 49*time.Minute {
+		t.Errorf("elapsed should exclude both downtimes, got %v", got)
+	}
+	if stored, _ := m.repo.GetSession(ctx, inserted.ID); stored.Downtime.Round(time.Minute) != 11*time.Minute {
+		t.Errorf("downtime should be persisted, got %v", stored.Downtime)
 	}
 }

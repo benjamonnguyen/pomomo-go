@@ -56,6 +56,8 @@ type SessionRecord struct {
 	// stats
 	CompletedPomodoros int
 	Skips              int
+	// Downtime is how long the bot was down while the session was live
+	Downtime time.Duration
 }
 
 type ExistingSessionRecord struct {

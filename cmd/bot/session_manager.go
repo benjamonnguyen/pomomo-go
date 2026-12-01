@@ -29,6 +29,7 @@ type startSessionRequest struct {
 type SessionRepo interface {
 	InsertSession(context.Context, pomomo.SessionRecord) (pomomo.ExistingSessionRecord, error)
 	UpdateSession(context.Context, pomomo.SessionID, pomomo.SessionRecord) (pomomo.ExistingSessionRecord, error)
+	TouchSession(context.Context, pomomo.SessionID) error
 	DeleteSession(context.Context, pomomo.SessionID) (pomomo.ExistingSessionRecord, error)
 	GetSession(context.Context, pomomo.SessionID) (pomomo.ExistingSessionRecord, error)
 	GetSessionsByStatus(context.Context, ...pomomo.SessionStatus) ([]pomomo.ExistingSessionRecord, error)
@@ -128,6 +129,10 @@ func (m *sessionManager) RestoreSessions(ctx context.Context) error {
 				return err
 			}
 			session := models.SessionFromExistingRecords(r, existingSettings)
+			// updated_at is touched every tick while the bot runs
+			if downtime := time.Since(r.UpdatedAt); downtime > 0 {
+				session.Record.Downtime += downtime.Truncate(time.Second)
+			}
 			if session.TimeRemaining() < (-1 * time.Hour) {
 				// bot has been down for over an hour
 				toEnd = append(toEnd, session)
@@ -135,6 +140,10 @@ func (m *sessionManager) RestoreSessions(ctx context.Context) error {
 			}
 			for session.TimeRemaining() <= 0 {
 				session.GoNextInterval(true)
+			}
+			// persist the downtime now, or another restart before the next interval would lose it
+			if _, err := m.repo.UpdateSession(ctx, session.ID, session.Record); err != nil {
+				return err
 			}
 			toRestore = append(toRestore, &session)
 		}
@@ -193,6 +202,10 @@ func (m *sessionManager) AfterUpdate(handler func(ctx context.Context, before, c
 
 func (m *sessionManager) updateSession(ctx context.Context, s *models.Session) error {
 	if s.TimeRemaining() > 0 {
+		// heartbeat for measuring downtime on restore - not worth skipping the tick over
+		if err := m.repo.TouchSession(ctx, s.ID); err != nil {
+			log.Warn("failed to touch session", "sid", s.ID, "err", err)
+		}
 		return nil
 	}
 	// credit before advancing, while the completed pomodoro is still current

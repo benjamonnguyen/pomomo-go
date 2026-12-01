@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/rand"
 	"strings"
-	"time"
 
 	"github.com/benjamonnguyen/pomomo-go"
 	"github.com/benjamonnguyen/pomomo-go/cmd/bot/models"
@@ -94,7 +93,7 @@ func SessionMessageComponents(s models.Session) []discord.LayoutComponent {
 	if s.Record.Status == pomomo.SessionEnded {
 		return []discord.LayoutComponent{
 			TextDisplay(getFarewell()),
-			TextDisplay(fmt.Sprintf("**Session complete** · %s · %d 🍅", formatDuration(time.Since(s.StartedAt)), s.Record.CompletedPomodoros)),
+			TextDisplay(fmt.Sprintf("**Session complete** · %s · %d 🍅", formatDuration(s.Elapsed()), s.Record.CompletedPomodoros)),
 		}
 	}
 	// action row

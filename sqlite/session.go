@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	SelectAllSessions = "SELECT id, guild_id, text_channel_id, voice_channel_id, message_id, interval_started_at, time_remaining_at_start, current_interval, status, completed_pomodoros, skips, created_at, updated_at FROM sessions"
+	SelectAllSessions = "SELECT id, guild_id, text_channel_id, voice_channel_id, message_id, interval_started_at, time_remaining_at_start, current_interval, status, completed_pomodoros, skips, downtime, created_at, updated_at FROM sessions"
 	SelectAllSettings = "SELECT session_id, pomodoro_duration, short_break_duration, long_break_duration, intervals, no_mute, no_deafen, created_at, updated_at FROM session_settings"
 )
 
@@ -33,6 +33,7 @@ type sessionEntity struct {
 	Status                 uint8
 	CompletedPomodoros     int
 	Skips                  int
+	DowntimeSec            int64
 	CreatedAt              int64
 	UpdatedAt              int64
 }
@@ -84,10 +85,11 @@ func (r *sessionRepo) InsertSession(ctx context.Context, session pomomo.SessionR
 		e.Status,
 		e.CompletedPomodoros,
 		e.Skips,
+		e.DowntimeSec,
 		e.CreatedAt,
 		e.UpdatedAt,
 	}
-	query := "INSERT INTO sessions (id, guild_id, text_channel_id, voice_channel_id, message_id, interval_started_at, time_remaining_at_start, current_interval, status, completed_pomodoros, skips, created_at, updated_at) VALUES " + sqliteutil.GenerateParameters(len(args))
+	query := "INSERT INTO sessions (id, guild_id, text_channel_id, voice_channel_id, message_id, interval_started_at, time_remaining_at_start, current_interval, status, completed_pomodoros, skips, downtime, created_at, updated_at) VALUES " + sqliteutil.GenerateParameters(len(args))
 	r.l.Debug("creating session", "query", query, "args", args)
 	_, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -107,7 +109,7 @@ func (r *sessionRepo) UpdateSession(ctx context.Context, id pomomo.SessionID, s 
 	existing.UpdatedAt = time.Now()
 	e := mapToSessionEntity(existing)
 
-	query := "UPDATE sessions SET guild_id = ?, text_channel_id = ?, voice_channel_id = ?, message_id = ?, interval_started_at = ?, time_remaining_at_start = ?, current_interval = ?, status = ?, completed_pomodoros = ?, skips = ?, updated_at = ? WHERE id = ?"
+	query := "UPDATE sessions SET guild_id = ?, text_channel_id = ?, voice_channel_id = ?, message_id = ?, interval_started_at = ?, time_remaining_at_start = ?, current_interval = ?, status = ?, completed_pomodoros = ?, skips = ?, downtime = ?, updated_at = ? WHERE id = ?"
 	args := []any{
 		e.GuildID,
 		e.TextChannelID,
@@ -119,6 +121,7 @@ func (r *sessionRepo) UpdateSession(ctx context.Context, id pomomo.SessionID, s 
 		e.Status,
 		e.CompletedPomodoros,
 		e.Skips,
+		e.DowntimeSec,
 		e.UpdatedAt,
 		e.ID,
 	}
@@ -129,6 +132,13 @@ func (r *sessionRepo) UpdateSession(ctx context.Context, id pomomo.SessionID, s 
 	}
 
 	return existing, nil
+}
+
+// TouchSession marks the session as live now, so a restart can tell how long the bot was down.
+func (r *sessionRepo) TouchSession(ctx context.Context, id pomomo.SessionID) error {
+	query := "UPDATE sessions SET updated_at = ? WHERE id = ?"
+	_, err := r.dbGetter(ctx).ExecContext(ctx, query, time.Now().Unix(), id)
+	return err
 }
 
 func (r *sessionRepo) DeleteSession(ctx context.Context, id pomomo.SessionID) (pomomo.ExistingSessionRecord, error) {
@@ -259,7 +269,7 @@ func (r *sessionRepo) GetSettings(ctx context.Context, id pomomo.SessionID) (pom
 
 func extractSession(s sqliteutil.Scannable) (pomomo.ExistingSessionRecord, error) {
 	var e sessionEntity
-	if err := s.Scan(&e.ID, &e.GuildID, &e.TextChannelID, &e.VoiceChannelID, &e.MessageID, &e.IntervalStartedAt, &e.TimeRemainingAtStartMS, &e.CurrentInterval, &e.Status, &e.CompletedPomodoros, &e.Skips, &e.CreatedAt, &e.UpdatedAt); err != nil {
+	if err := s.Scan(&e.ID, &e.GuildID, &e.TextChannelID, &e.VoiceChannelID, &e.MessageID, &e.IntervalStartedAt, &e.TimeRemainingAtStartMS, &e.CurrentInterval, &e.Status, &e.CompletedPomodoros, &e.Skips, &e.DowntimeSec, &e.CreatedAt, &e.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return pomomo.ExistingSessionRecord{}, ErrNotFound
 		}
@@ -294,6 +304,7 @@ func mapToSessionEntity(session pomomo.ExistingSessionRecord) sessionEntity {
 		Status:                 uint8(session.Status),
 		CompletedPomodoros:     session.CompletedPomodoros,
 		Skips:                  session.Skips,
+		DowntimeSec:            int64(session.Downtime.Seconds()),
 		CreatedAt:              session.CreatedAt.Unix(),
 		UpdatedAt:              session.UpdatedAt.Unix(),
 	}
@@ -331,6 +342,7 @@ func mapToExistingSessionRecord(e sessionEntity) pomomo.ExistingSessionRecord {
 			Status:               pomomo.SessionStatus(e.Status),
 			CompletedPomodoros:   e.CompletedPomodoros,
 			Skips:                e.Skips,
+			Downtime:             time.Duration(e.DowntimeSec) * time.Second,
 			// NoDeafen moved to settings
 		},
 	}

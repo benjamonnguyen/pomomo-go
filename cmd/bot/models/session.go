@@ -54,6 +54,11 @@ func NewSession(sessionID, guildID, textCID, voiceCID, messageID string, setting
 	return s
 }
 
+// Elapsed is how long the session has been live, excluding bot downtime.
+func (s Session) Elapsed() time.Duration {
+	return time.Since(s.StartedAt) - s.Record.Downtime
+}
+
 func (s Session) TimeRemaining() time.Duration {
 	return s.Record.TimeRemainingAtStart - time.Since(s.Record.IntervalStartedAt)
 }
