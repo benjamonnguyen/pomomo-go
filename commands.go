@@ -28,8 +28,9 @@ var StartCommand = discord.SlashCommandCreate{
 		discord.ApplicationCommandOptionInt{
 			Name:        PomodoroOption,
 			Description: "pomodoro duration in minutes (Default: 20)",
-			MinValue:    intPtr(0),
-			MaxValue:    intPtr(240),
+			// a 0-minute pomodoro would never be credited
+			MinValue: intPtr(1),
+			MaxValue: intPtr(240),
 		},
 		discord.ApplicationCommandOptionInt{
 			Name:        ShortBreakOption,

@@ -162,6 +162,13 @@ func StartSession(ctx context.Context, sessionManager SessionManager, dm Discord
 		NoDeafen:   false,
 	}
 	if v, ok := data.OptInt(pomomo.PomodoroOption); ok {
+		// the command's MinValue is 1, but clients may have the old registration cached
+		if v < 1 {
+			if _, err := dm.Respond(it, false, TextDisplay("Pomodoros must be at least 1 minute.")); err != nil {
+				log.Error(err)
+			}
+			return true
+		}
 		settings.Pomodoro = time.Duration(v) * time.Minute
 	}
 	if v, ok := data.OptInt(pomomo.ShortBreakOption); ok {
