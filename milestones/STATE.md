@@ -7,17 +7,16 @@
 
 Still open from M02: M02 FOLLOWUP-01 V03–V10 in prod, plus M01 FOLLOWUP-01 V20–V25. `/stats` is registered globally (`stats: 1574500834404868138`); M03 changed no commands.
 
-## Prod triage 2026-12-01 (deadlock fix) — **bot0 DOWN**
+## Prod triage 2026-12-01 (deadlock fix, 4 shards)
 
-- `qpmxqqyl` (main @ `6887daad`): `AcquireVoiceChannelLock` held `cache.mu` while waiting on the channel lock, which deadlocked against a holder calling `Get`/`GetAll`/`Insert`/`Delete`. bot1 was wedged from 2026-11-24 20:29 (sessions inserted but never started; no `started session` logs). Also: `JoinSession` inserts under the channel lock after re-checking the session is live, and autoshush skips shushing removed participants.
-- DB cleanup (bots stopped; backups `backups/bot{0,1}-2026-12-01-0501-pre-deadlock-fix.db`): deleted bot0's one orphan participant (session `f19b62cb`, ended 2026-11-22, a pre-M02 leftover). `RestoreSessions` ended bot1's 10 stuck sessions as stale on startup.
-- bot1 is up and healthy on the new image.
-- **Blocker:** bot0 (shard 0 of 2) is rejected with gateway `4011: Sharding required`, and `/gateway/bot` recommends 5 shards, so shard 0 is over 2,500 servers. This isn't caused by the fix; any reconnect would hit it. bot0 is stopped (`docker compose stop bot-0`) so a crash loop doesn't use up the 1,000/day identify limit. It needs more shards. With 4 shards, old shard s maps to new shards {s, s+2}, so bot0.db can serve shards 0 and 2 and bot1.db shards 1 and 3. Each process then has to run 2 shards (disgo ShardManager); the alternative is two processes per DB, which needs SQLite `busy_timeout`.
-- bot0 had 2 running sessions (`9d2fd12f`, `7cfe7ff8`) when it was stopped. They'll be ended as stale on its next start.
+- `qpmxqqyl` (`6887daad`): `AcquireVoiceChannelLock` held `cache.mu` while waiting on the channel lock, which deadlocked against a holder calling `Get`/`GetAll`/`Insert`/`Delete`. bot1 was wedged from 2026-11-24 20:29 (sessions inserted but never started; no `started session` logs). Also: `JoinSession` inserts under the channel lock after re-checking the session is live, and autoshush skips shushing removed participants.
+- DB cleanup (backups `backups/bot{0,1}-2026-12-01-0501-pre-deadlock-fix.db`): deleted bot0's one orphan participant (session `f19b62cb`, ended 2026-11-22, a pre-M02 leftover). `RestoreSessions` ended bot1's 10 stuck sessions as stale on startup.
+- `vpwxzxmx` (`7fcdba6f`): Discord rejected shard 0 of 2 (`4011: Sharding required`; `/gateway/bot` recommends 5). Now **4 shards**, each process running 2 through disgo's ShardManager. `POMOMO_SHARD_ID` was replaced by `POMOMO_SHARD_IDS`: `.env.prod0` = `0,2`, `.env.prod1` = `1,3`, `POMOMO_SHARD_COUNT=4`. Old shard s maps to {s, s+2}, so each DB keeps its guilds. Old env files are in `backups/env.prod{0,1}-2026-12-01-*`. Deployed 2026-12-01 05:44 UTC; both up, no restarts. Start bot-0 before bot-1 (identify `max_concurrency` is 1).
+- To verify: start a session on each bot and confirm the alert sound plays and mute/unmute work. Voice now routes through the ShardManager, and the 2 sessions bot0 restored logged `failed opening voice conn: context deadline exceeded` (probably the init timeout ending after the slower 2-shard open, since `RestoreSessions` runs afterUpdate with `initTimeout`). If shards outgrow ~2,500 servers again, 8 shards keeps the same DB mapping.
 
 ## Deploy / rollback
 
-- Running (bot1 only): `ghcr.io/benjamonnguyen/pomomo-bot:latest` = `:fix-2026-11-30` (a1c75b47e887), built from `main` @ `6887daad`; ghcr's `:latest` is the same image. Previous: `:m03-2026-11-23` (3f5c15bc60c0, `main` @ `950d0758`). There are no migrations, so rolling back needs no DB restore.
+- Running: `ghcr.io/benjamonnguyen/pomomo-bot:latest` = `:shard4-2026-12-01` (7ed37c3be1ec), built from `main` @ `7fcdba6f`; ghcr's `:latest` is the same image. Previous: `:fix-2026-11-30` (a1c75b47e887, 2-shard env) and `:m03-2026-11-23` (3f5c15bc60c0). An image older than `:shard4` needs the old env files (`POMOMO_SHARD_ID`) and can't run shard 0 at all anymore. There are no migrations, so rolling back needs no DB restore; DB backups `*-pre-shard4.db` are also in `backups/`.
 - Rollback options on starling:
   - `:m02-2026-11-23` (6c391cd590d8, the previous prod; no DB restore needed, because M03 has no migrations);
   - `:m01-fixes-2026-11-20` (45ec3168ffdb), `:m01-disgo` (b304a023a2fa) or `:pre-m01` (02e698df90b5).
