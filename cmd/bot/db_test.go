@@ -11,6 +11,7 @@ import (
 	txStdLib "github.com/Thiht/transactor/stdlib"
 	dsdb "github.com/benjamonnguyen/deadsimple/db/sqlite"
 	"github.com/benjamonnguyen/pomomo-go"
+	"github.com/benjamonnguyen/pomomo-go/cmd/bot/models"
 	"github.com/benjamonnguyen/pomomo-go/sqlite"
 	"github.com/charmbracelet/log"
 )
@@ -242,10 +243,12 @@ func TestWindowStart(t *testing.T) {
 }
 
 type testManagers struct {
-	sm    *sessionManager
-	pm    ParticipantsManager
-	repo  SessionRepo
-	stats interface {
+	sm       *sessionManager
+	pm       ParticipantsManager
+	repo     SessionRepo
+	tx       transactor.Transactor
+	dbGetter txStdLib.DBGetter
+	stats    interface {
 		GetWeeklyStats(ctx context.Context, guildID, userID string, now time.Time) (pomomo.WeeklyStats, error)
 	}
 }
@@ -257,7 +260,7 @@ func newTestManagers(t *testing.T) testManagers {
 	pm := NewParticipantManager(sqlite.NewParticipantRepo(dbGetter, *log.Default()), tx, *log.Default())
 	sm := NewSessionManager(t.Context(), sessionRepo, statsRepo, pm, tx).(*sessionManager)
 	t.Cleanup(func() { _ = sm.Shutdown() })
-	return testManagers{sm: sm, pm: pm, repo: sessionRepo, stats: statsRepo}
+	return testManagers{sm: sm, pm: pm, repo: sessionRepo, stats: statsRepo, tx: tx, dbGetter: dbGetter}
 }
 
 var testSettings = pomomo.SessionSettingsRecord{Pomodoro: 20 * time.Minute, ShortBreak: 5 * time.Minute, LongBreak: 15 * time.Minute, Intervals: 4}
@@ -377,5 +380,42 @@ func TestDetachedParticipantsAreKeptPerGuild(t *testing.T) {
 	}
 	if p := m.pm.Get("g1", "u", ""); p.Record.GuildID != "g1" {
 		t.Errorf("expected g1's detached participant, got %+v", p)
+	}
+}
+
+func TestRestoreCacheDetachesOrphans(t *testing.T) {
+	m := newTestManagers(t)
+	ctx := t.Context()
+	insertSession := func(status pomomo.SessionStatus, vcid pomomo.VoiceChannelID) pomomo.SessionID {
+		t.Helper()
+		s, err := m.repo.InsertSession(ctx, pomomo.SessionRecord{GuildID: "g", TextCID: "t", VoiceCID: vcid, MessageID: "m", Status: status})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	ended, live := insertSession(pomomo.SessionEnded, "v"), insertSession(pomomo.SessionRunning, "v2")
+	for uid, sid := range map[string]pomomo.SessionID{"orphan": ended, "live": live} {
+		vcid := pomomo.VoiceChannelID("v")
+		if sid == live {
+			vcid = "v2"
+		}
+		if _, err := m.pm.Insert(ctx, pomomo.ParticipantRecord{SessionID: sid, GuildID: "g", VoiceCID: vcid, UserID: uid}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restored := NewParticipantManager(sqlite.NewParticipantRepo(m.dbGetter, *log.Default()), m.tx, *log.Default())
+	if err := restored.RestoreCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.GetAll("v"); len(got) != 0 {
+		t.Errorf("orphan shouldn't stay attached to its channel, got %+v", got)
+	}
+	if p := restored.Get("g", "orphan", ""); p == (models.Participant{}) {
+		t.Error("orphan should be detached so its voice state is restored on rejoin")
+	}
+	if got := restored.GetAll("v2"); len(got) != 1 {
+		t.Errorf("live session's participant should stay attached, got %+v", got)
 	}
 }

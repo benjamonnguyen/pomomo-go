@@ -162,6 +162,18 @@ func (r *participantRepo) GetAllParticipants(ctx context.Context) ([]pomomo.Exis
 	return participants, nil
 }
 
+// DetachOrphanedParticipants detaches participants still attached to a voice channel whose session isn't live.
+func (r *participantRepo) DetachOrphanedParticipants(ctx context.Context) (int64, error) {
+	query := "UPDATE session_participants SET voice_channel_id = '', updated_at = ? WHERE voice_channel_id != '' AND session_id NOT IN (SELECT id FROM sessions WHERE status IN (?, ?))"
+	args := []any{time.Now().Unix(), uint8(pomomo.SessionRunning), uint8(pomomo.SessionPaused)}
+	r.l.Debug("detaching orphaned participants", "query", query, "args", args)
+	res, err := r.dbGetter(ctx).ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (r *participantRepo) GetParticipantByUser(ctx context.Context, guildID, userID string) (pomomo.ExistingParticipantRecord, error) {
 	if guildID == "" || userID == "" {
 		return pomomo.ExistingParticipantRecord{}, fmt.Errorf("provide guildID and userID")

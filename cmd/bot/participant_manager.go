@@ -20,6 +20,7 @@ type ParticipantsRepo interface {
 	DeleteParticipant(context.Context, pomomo.ParticipantID) (pomomo.ExistingParticipantRecord, error)
 	GetAllParticipants(context.Context) ([]pomomo.ExistingParticipantRecord, error)
 	GetParticipantByUser(ctx context.Context, guildID, userID string) (pomomo.ExistingParticipantRecord, error)
+	DetachOrphanedParticipants(context.Context) (int64, error)
 }
 
 // ParticipantsManager adds caching and event hooks on top PartcipantsRepo
@@ -203,7 +204,19 @@ func (pm *participantsMgr) RestoreCache(ctx context.Context) error {
 	pm.cache.mu.Lock()
 	defer pm.cache.mu.Unlock()
 
-	records, err := pm.repo.GetAllParticipants(ctx)
+	// a row left attached after its session ended would be shushed and credited by the channel's next session
+	var records []pomomo.ExistingParticipantRecord
+	err := pm.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		orphans, err := pm.repo.DetachOrphanedParticipants(ctx)
+		if err != nil {
+			return err
+		}
+		if orphans > 0 {
+			pm.l.Warn("detached orphaned participants", "cnt", orphans)
+		}
+		records, err = pm.repo.GetAllParticipants(ctx)
+		return err
+	})
 	if err != nil {
 		return err
 	}
