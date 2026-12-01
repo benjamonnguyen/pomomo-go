@@ -111,14 +111,14 @@ type fakeParticipants struct {
 
 func (f *fakeParticipants) AcquireVoiceChannelLock(pomomo.VoiceChannelID) func() { return func() {} }
 
-func (f *fakeParticipants) Get(uid string, cid pomomo.VoiceChannelID) models.Participant {
-	if f.p.Record.UserID == uid && f.p.Record.VoiceCID == cid {
+func (f *fakeParticipants) Get(gid, uid string, cid pomomo.VoiceChannelID) models.Participant {
+	if f.p.Record.GuildID == gid && f.p.Record.UserID == uid && f.p.Record.VoiceCID == cid {
 		return f.p
 	}
 	return models.Participant{}
 }
 
-func (f *fakeParticipants) DetachFromChannel(ctx context.Context, uid string, cid pomomo.VoiceChannelID) (models.Participant, error) {
+func (f *fakeParticipants) DetachFromChannel(ctx context.Context, gid, uid string, cid pomomo.VoiceChannelID) (models.Participant, error) {
 	f.detached = true
 	return f.p, nil
 }

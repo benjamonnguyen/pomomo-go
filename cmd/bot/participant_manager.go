@@ -31,9 +31,10 @@ type ParticipantsManager interface {
 
 	Insert(context.Context, pomomo.ParticipantRecord) (models.Participant, error)
 	Delete(context.Context, pomomo.ParticipantID) error
-	UpdateVoiceState(ctx context.Context, uid string, cid pomomo.VoiceChannelID, vs pomomo.VoiceState) (models.Participant, error)
-	DetachFromChannel(context.Context, string, pomomo.VoiceChannelID) (models.Participant, error)
-	Get(string, pomomo.VoiceChannelID) models.Participant
+	UpdateVoiceState(ctx context.Context, gid, uid string, cid pomomo.VoiceChannelID, vs pomomo.VoiceState) (models.Participant, error)
+	DetachFromChannel(ctx context.Context, gid, uid string, cid pomomo.VoiceChannelID) (models.Participant, error)
+	// Get returns the participant or a zero value; cid "" looks up detached participants
+	Get(gid, uid string, cid pomomo.VoiceChannelID) models.Participant
 	GetAll(pomomo.VoiceChannelID) []models.Participant
 	GetVoiceChannelIDs() []pomomo.VoiceChannelID
 
@@ -68,21 +69,19 @@ type participantsCache struct {
 
 func (c *participantsCache) add(p *models.Participant) error {
 	log.Debug("participantsCache add", "pid", p.ID)
-	if existing := c.get(p.Record.VoiceCID, p.Record.UserID); existing != nil {
+	if existing := c.get(p.Record.VoiceCID, p.Record.GuildID, p.Record.UserID); existing != nil {
 		return fmt.Errorf("cache already contains participant with userID %s", p.Record.UserID)
 	}
 	c.store[p.Record.VoiceCID] = append(c.store[p.Record.VoiceCID], p)
 	return nil
 }
 
-func (c *participantsCache) remove(cid pomomo.VoiceChannelID, userID string) (models.Participant, error) {
+func (c *participantsCache) remove(cid pomomo.VoiceChannelID, gid, uid string) (models.Participant, error) {
 	participants := c.store[cid]
-	i := slices.IndexFunc(participants, func(p *models.Participant) bool {
-		return p.Record.UserID == userID
-	})
+	i := slices.IndexFunc(participants, matchParticipant(gid, uid))
 
 	if i == -1 {
-		return models.Participant{}, fmt.Errorf("participant not found for cid %s, uid %s", cid, userID)
+		return models.Participant{}, fmt.Errorf("participant not found for cid %s, gid %s, uid %s", cid, gid, uid)
 	}
 
 	removed := participants[i]
@@ -94,11 +93,9 @@ func (c *participantsCache) remove(cid pomomo.VoiceChannelID, userID string) (mo
 	return *removed, nil
 }
 
-func (c *participantsCache) get(cid pomomo.VoiceChannelID, uid string) *models.Participant {
+func (c *participantsCache) get(cid pomomo.VoiceChannelID, gid, uid string) *models.Participant {
 	participants := c.store[cid]
-	i := slices.IndexFunc(participants, func(p *models.Participant) bool {
-		return p.Record.UserID == uid
-	})
+	i := slices.IndexFunc(participants, matchParticipant(gid, uid))
 
 	if i == -1 {
 		return nil
@@ -106,11 +103,18 @@ func (c *participantsCache) get(cid pomomo.VoiceChannelID, uid string) *models.P
 	return participants[i]
 }
 
-func (pm *participantsMgr) DetachFromChannel(ctx context.Context, uid string, cid pomomo.VoiceChannelID) (models.Participant, error) {
+// matchParticipant matches on guild too, since detached participants of every guild share the "" channel
+func matchParticipant(gid, uid string) func(*models.Participant) bool {
+	return func(p *models.Participant) bool {
+		return p.Record.GuildID == gid && p.Record.UserID == uid
+	}
+}
+
+func (pm *participantsMgr) DetachFromChannel(ctx context.Context, gid, uid string, cid pomomo.VoiceChannelID) (models.Participant, error) {
 	pm.cache.mu.Lock()
 	defer pm.cache.mu.Unlock()
 
-	participant := pm.cache.get(cid, uid)
+	participant := pm.cache.get(cid, gid, uid)
 	if participant == nil {
 		return models.Participant{}, fmt.Errorf("participant not found for voice channel %s, user %s", cid, uid)
 	}
@@ -123,8 +127,10 @@ func (pm *participantsMgr) DetachFromChannel(ctx context.Context, uid string, ci
 	}
 	participant.Record = updated.ParticipantRecord
 
-	pm.cache.remove(cid, uid)
-	pm.cache.add(participant)
+	_, _ = pm.cache.remove(cid, gid, uid)
+	if err := pm.cache.add(participant); err != nil {
+		return models.Participant{}, err
+	}
 
 	return *participant, nil
 }
@@ -177,7 +183,7 @@ func (pm *participantsMgr) Insert(ctx context.Context, r pomomo.ParticipantRecor
 	}
 	if stale != nil {
 		pm.l.Info("replaced stale participant", "uid", r.UserID, "gid", r.GuildID, "staleSid", stale.SessionID, "sid", r.SessionID)
-		_, _ = pm.cache.remove(stale.VoiceCID, stale.UserID) // may not be cached
+		_, _ = pm.cache.remove(stale.VoiceCID, stale.GuildID, stale.UserID) // may not be cached
 	}
 
 	participant := models.Participant{
@@ -224,15 +230,15 @@ func (pm *participantsMgr) Delete(ctx context.Context, id pomomo.ParticipantID) 
 	if err != nil {
 		return err
 	}
-	_, err = pm.cache.remove(existing.VoiceCID, existing.UserID)
+	_, err = pm.cache.remove(existing.VoiceCID, existing.GuildID, existing.UserID)
 	return err
 }
 
-func (pm *participantsMgr) UpdateVoiceState(ctx context.Context, uid string, cid pomomo.VoiceChannelID, vs pomomo.VoiceState) (models.Participant, error) {
+func (pm *participantsMgr) UpdateVoiceState(ctx context.Context, gid, uid string, cid pomomo.VoiceChannelID, vs pomomo.VoiceState) (models.Participant, error) {
 	pm.cache.mu.Lock()
 	defer pm.cache.mu.Unlock()
 
-	participant := pm.cache.get(cid, uid)
+	participant := pm.cache.get(cid, gid, uid)
 	if participant == nil {
 		return models.Participant{}, fmt.Errorf("participant not found for voice channel %s, user %s", cid, uid)
 	}
@@ -249,14 +255,12 @@ func (pm *participantsMgr) UpdateVoiceState(ctx context.Context, uid string, cid
 	return *participant, nil
 }
 
-func (pm *participantsMgr) Get(userID string, cid pomomo.VoiceChannelID) models.Participant {
+func (pm *participantsMgr) Get(gid, uid string, cid pomomo.VoiceChannelID) models.Participant {
 	pm.cache.mu.Lock()
 	defer pm.cache.mu.Unlock()
 
-	for _, p := range pm.cache.store[cid] {
-		if p.Record.UserID == userID {
-			return *p
-		}
+	if p := pm.cache.get(cid, gid, uid); p != nil {
+		return *p
 	}
 	return models.Participant{}
 }

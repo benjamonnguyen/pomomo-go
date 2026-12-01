@@ -285,7 +285,7 @@ func TestUpdateSessionCreditsAttachedParticipants(t *testing.T) {
 	if _, err := m.pm.Insert(ctx, pomomo.ParticipantRecord{SessionID: session.ID, GuildID: "g", VoiceCID: "v", UserID: "detached"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.pm.DetachFromChannel(ctx, "detached", "v"); err != nil {
+	if _, err := m.pm.DetachFromChannel(ctx, "g", "detached", "v"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -358,5 +358,24 @@ func TestRestoreSessionsDoesNotCreditCatchUp(t *testing.T) {
 	}
 	if u, _ := m.stats.GetWeeklyStats(ctx, "g", "u", time.Now()); u.Lifetime != 0 {
 		t.Errorf("catch-up pomodoros shouldn't be credited, got %+v", u)
+	}
+}
+
+func TestDetachedParticipantsAreKeptPerGuild(t *testing.T) {
+	m := newTestManagers(t)
+	ctx := t.Context()
+	for _, gid := range []string{"g1", "g2"} {
+		if _, err := m.pm.Insert(ctx, pomomo.ParticipantRecord{SessionID: pomomo.SessionID("s-" + gid), GuildID: gid, VoiceCID: pomomo.VoiceChannelID("v-" + gid), UserID: "u", IsMuted: gid == "g2"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.pm.DetachFromChannel(ctx, gid, "u", pomomo.VoiceChannelID("v-"+gid)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p := m.pm.Get("g2", "u", ""); p.Record.GuildID != "g2" || !p.Record.IsMuted {
+		t.Errorf("expected g2's detached participant, got %+v", p)
+	}
+	if p := m.pm.Get("g1", "u", ""); p.Record.GuildID != "g1" {
+		t.Errorf("expected g1's detached participant, got %+v", p)
 	}
 }

@@ -47,7 +47,7 @@ func RemoveParticipantOnVoiceChannelLeave(ctx context.Context, vs VoiceStateAdap
 	unlock := pm.AcquireVoiceChannelLock(cid)
 	defer unlock()
 
-	if p := pm.Get(uid, cid); p != (models.Participant{}) {
+	if p := pm.Get(gid, uid, cid); p != (models.Participant{}) {
 		// voice state can't be modified once disconnected (40032) - detach so it's restored on next join
 		restored := false
 		if after != "" {
@@ -58,7 +58,7 @@ func RemoveParticipantOnVoiceChannelLeave(ctx context.Context, vs VoiceStateAdap
 			}
 		}
 		if !restored {
-			if _, err := pm.DetachFromChannel(ctx, uid, cid); err != nil {
+			if _, err := pm.DetachFromChannel(ctx, gid, uid, cid); err != nil {
 				log.Error("failed to detach participant from channel", "err", err, "gid", gid, "uid", uid)
 			}
 			log.Debug("detached participant from voice channel", "uid", uid, "sid", p.Record.SessionID)
@@ -85,7 +85,7 @@ func RestoreParticipantVoiceStateOnChannelJoin(ctx context.Context, vs VoiceStat
 	defer unlock()
 
 	// get detached participants that we failed to restore
-	if p := pm.Get(uid, ""); p != (models.Participant{}) && p.Record.GuildID == gid {
+	if p := pm.Get(gid, uid, ""); p != (models.Participant{}) {
 		if err := restoreVoiceState(ctx, vs, p); err != nil {
 			logRestErr("failed voice state restore on voice channel join", err, "gid", gid, "uid", uid)
 			return true
@@ -419,7 +419,7 @@ func JoinSession(ctx context.Context, sessionManager SessionManager, a Autoshush
 	}
 
 	// Check if user is already a participant; leftover records from previous sessions are replaced on insert
-	if p := pp.Get(userID, session.Record.VoiceCID); p != (models.Participant{}) {
+	if p := pp.Get(guildID, userID, session.Record.VoiceCID); p != (models.Participant{}) {
 		if _, err := followup(TextDisplay("You are already in this session.")); err != nil {
 			log.Error(err)
 		}

@@ -60,7 +60,7 @@ func (a *autoshusher) Autoshush(ctx context.Context, participants []models.Parti
 				currVs, err := getVoiceState(ctx, a.vs, p)
 				if errors.Is(err, disgo.ErrVoiceStateNotFound) {
 					// leave event was missed (e.g. bot removed from guild) - detach so session can end when empty
-					if _, err := a.pm.DetachFromChannel(ctx, p.Record.UserID, p.Record.VoiceCID); err != nil {
+					if _, err := a.pm.DetachFromChannel(ctx, p.Record.GuildID, p.Record.UserID, p.Record.VoiceCID); err != nil {
 						log.Error("failed to detach participant no longer in voice", "err", err, "sid", p.Record.SessionID, "uid", p.Record.UserID)
 						return
 					}
@@ -72,7 +72,7 @@ func (a *autoshusher) Autoshush(ctx context.Context, participants []models.Parti
 					return
 				}
 				if currVs.Mute != p.Record.IsMuted || currVs.Deaf != p.Record.IsDeafened {
-					updated, err := a.pm.UpdateVoiceState(ctx, p.Record.UserID, p.Record.VoiceCID, currVs)
+					updated, err := a.pm.UpdateVoiceState(ctx, p.Record.GuildID, p.Record.UserID, p.Record.VoiceCID, currVs)
 					if err != nil {
 						log.Error("failed UpdateVoiceState in sync", "err", err, "sid", p.Record.SessionID, "uid", p.Record.UserID)
 						return
@@ -93,7 +93,7 @@ func (a *autoshusher) Autoshush(ctx context.Context, participants []models.Parti
 			unlock := a.pm.AcquireVoiceChannelLock(curr.Record.VoiceCID)
 			defer unlock()
 			for _, p := range toUpdate {
-				if a.pm.Get(p.Record.UserID, p.Record.VoiceCID) == (models.Participant{}) {
+				if a.pm.Get(p.Record.GuildID, p.Record.UserID, p.Record.VoiceCID) == (models.Participant{}) {
 					log.Debug("skipped shush for removed participant", "sid", p.Record.SessionID, "uid", p.Record.UserID)
 					continue
 				}

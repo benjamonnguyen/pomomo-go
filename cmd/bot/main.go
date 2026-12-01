@@ -203,16 +203,19 @@ func main() {
 				defer unlock()
 				participants := pm.GetAll(curr.Record.VoiceCID)
 
-				var wgg sync.WaitGroup
 				for _, p := range participants {
 					if err := restoreVoiceState(ctx, discordAdapter, p); err != nil {
-						log.Error(err)
+						// keep the row so the voice state is restored on their next voice join
+						logRestErr("failed to restore voice state on session end - detaching", err, "sid", curr.ID, "uid", p.Record.UserID)
+						if _, err := pm.DetachFromChannel(ctx, p.Record.GuildID, p.Record.UserID, p.Record.VoiceCID); err != nil {
+							log.Error("failed to detach participant on session end", "sid", curr.ID, "uid", p.Record.UserID, "err", err)
+						}
+						continue
 					}
 					if err := pm.Delete(ctx, p.ID); err != nil {
 						log.Error(err)
 					}
 				}
-				wgg.Wait()
 
 				cnt := sessionManager.GuildSessionCnt(curr.Record.GuildID)
 				if cnt == 0 {
