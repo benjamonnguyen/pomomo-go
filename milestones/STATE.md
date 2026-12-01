@@ -1,19 +1,17 @@
 # State
 
 **Current milestone:** none. M01–M03 and all of their follow-ups are treated as verified, as of 2026-12-01.
-**Position:** the 2026-12-01 TODO stack (every item in `TODO.md`) is implemented and passes `go test -race ./...`, but it is **not deployed**. Prod still runs 4 shards on `:restore-timeout-2026-12-01`.
+**Position:** the 2026-12-01 TODO stack (`xwsssnky`..`wrwysyuz`, every item in `TODO.md`) was deployed on 2026-12-01 at 17:16 UTC on **6 shards**. bot0 runs `0,2,4` (2,505 guilds, loaded in 2.9s) and bot1 runs `1,3,5` (2,481 guilds, 3.0s). Migration 000006 ran. Each bot restored 1 session (bot0's cache held 4 participants and bot1's 9); there were no orphans and nothing was pruned. `cmd/register` re-ran (IDs unchanged: `start: 1048335107095801887`, `stats: 1574500834404868138`). The stack isn't merged into `main` or pushed, and the image was shipped with `docker save | ssh docker load`, so ghcr's `:latest` is still `:restore-timeout-2026-12-01`.
 
-## Pending deploy: TODO stack (`xwsssnky`..`wrwysyuz`)
+## TODO stack (deployed 2026-12-01 17:16 UTC)
 
 - `xwsssnky` busy_timeout (5s, through a modernc connection hook) · `smrlqylv` detach instead of delete when session-end unmute fails, and detached rows matched per guild (`Get`, `DetachFromChannel` and `UpdateVoiceState` now take `gid`) · `xrxpmlvm` `RestoreCache` detaches orphans · `wpuxwumu` prune detached participants after 30 days (startup, then daily) · `uosummuz` lock order documented, StartSession failure-path inversion and update-loop race fixed · `ztzkstpv` wait ≤30s for guilds before restoring, and hold events and interactions until restored · `otpswvmr` restored sessions' duration excludes downtime (heartbeat on `updated_at`, plus a `downtime` column) · `tztxkumy` pomodoro min 1 · `novtynvu` no ffmpeg, `Dockerfile.dockerignore` · `wrwysyuz` 6 shards.
-- **Adds migration 000006** (`sessions.downtime`). Back up both DBs with the bots stopped. Rolling back past this needs that backup restored.
-- **Shards:** set `POMOMO_SHARD_COUNT=6`, with `.env.prod0` `POMOMO_SHARD_IDS=0,2,4` and `.env.prod1` `1,3,5`. Back up the env files first. The count must stay even, or the guilds get split across the two DBs. Start bot-0, wait for `opened shards`, then start bot-1 (identifies are ~5s apart; each process opens 3).
-- Run `cmd/register` once for the pomodoro `MinValue` change. The handler also rejects 0 until clients refresh.
-- After deploy, expect in the logs: `guilds loaded`, possibly `detached orphaned participants` / `pruned detached participants` (bot0 had 3 and bot1 had 8 detached rows on 2026-12-01; some may be past 30 days).
+- Shards: `POMOMO_SHARD_COUNT=6`; `.env.prod0` = `0,2,4`, `.env.prod1` = `1,3,5`. The count must stay even, or the guilds get split across the two DBs. Start bot-0, wait for `opened shards`, then start bot-1.
 
 ## Deploy / rollback
 
-- Running: `ghcr.io/benjamonnguyen/pomomo-bot:latest` = `:restore-timeout-2026-12-01` (b7853e8651c6), built from `main` @ `36d14186`; ghcr's `:latest` is the same image. Previous: `:shard4-2026-12-01` (7ed37c3be1ec, same env), `:fix-2026-11-30` (a1c75b47e887, 2-shard env) and `:m03-2026-11-23` (3f5c15bc60c0). An image older than `:shard4` needs the old env files (`POMOMO_SHARD_ID`) and can't run shard 0 at all anymore. There are no migrations, so rolling back needs no DB restore; DB backups `*-pre-shard4.db` are also in `backups/`.
+- Running: starling's local `:latest` = `:todo-2026-12-01` (starling ID 70ac14cc0813), built from jj `wrwysyuz`. Backups taken with the bots stopped: `backups/bot{0,1}-2026-12-01-1716-pre-todo.db` and `backups/env.prod{0,1}-2026-12-01-1716` (4-shard env). **Rolling back to an older image needs the pre-todo DBs restored (migration 000006) and the 4-shard env files.**
+- Previous: `:restore-timeout-2026-12-01` (b7853e8651c6, 4-shard env, also ghcr's `:latest`), `:shard4-2026-12-01` (7ed37c3be1ec, same env), `:fix-2026-11-30` (a1c75b47e887, 2-shard env) and `:m03-2026-11-23` (3f5c15bc60c0). An image older than `:shard4` needs the old env files (`POMOMO_SHARD_ID`) and can't run shard 0 at all anymore. There are no migrations, so rolling back needs no DB restore; DB backups `*-pre-shard4.db` are also in `backups/`.
 - Rollback options on starling:
   - `:m02-2026-11-23` (6c391cd590d8, the previous prod; no DB restore needed, because M03 has no migrations);
   - `:m01-fixes-2026-11-20` (45ec3168ffdb), `:m01-disgo` (b304a023a2fa) or `:pre-m01` (02e698df90b5).

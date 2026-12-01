@@ -1,6 +1,6 @@
 # TODO
 
-Remaining work as of 2026-12-01. Everything below is implemented on top of `main` (jj changes `xwsssnky`..`wrwysyuz`) but **not deployed**; see `milestones/STATE.md` for the deploy steps.
+Remaining work as of 2026-12-01. Everything below is implemented on top of `main` (jj changes `xwsssnky`..`wrwysyuz`) and deployed to prod on 2026-12-01 at 17:16 UTC (see `milestones/STATE.md`).
 
 ## 2. Bugs and robustness
 
