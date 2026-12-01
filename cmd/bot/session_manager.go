@@ -64,6 +64,11 @@ type SessionManager interface {
 	Shutdown() error
 }
 
+// Lock order: a session's lock (sessionCache.Get/Hold), then a voice channel lock
+// (ParticipantsManager.AcquireVoiceChannelLock), then participantsCache.mu and sessionCache.cacheMu.
+// The last two are only held briefly and never while acquiring another lock, so they can be taken under
+// either of the others. Never wait on a session lock while holding a voice channel lock: SkipInterval
+// runs afterUpdate, which takes the voice channel lock, while holding the session lock.
 type sessionManager struct {
 	repo      SessionRepo
 	stats     FocusIntervalRepo
@@ -250,13 +255,15 @@ func (m *sessionManager) startUpdateLoop(ctx context.Context, cid pomomo.TextCha
 					log.Error("failed to update session interval in timer", "sessionID", s.ID, "err", err)
 					return
 				}
+				// copy while locked - s is only safe to read under the session lock
+				curr := *s
 
 				if m.afterUpdate != nil {
 					// can't rely on onSessionUpdate to handle ctx timeout - if still locked, skip call
 					go func() {
 						if updateMu.TryLock() {
 							defer updateMu.Unlock()
-							m.afterUpdate(ctx, before, *s)
+							m.afterUpdate(ctx, before, curr)
 						}
 					}()
 				}
@@ -306,7 +313,6 @@ func (m *sessionManager) StartSession(ctx context.Context, req startSessionReque
 
 	// user that starts session is automatically joined as a participant
 	unlock := m.pm.AcquireVoiceChannelLock(session.Record.VoiceCID)
-	defer unlock()
 	_, err = m.pm.Insert(ctx, pomomo.ParticipantRecord{
 		SessionID:  session.ID,
 		GuildID:    session.Record.GuildID,
@@ -315,6 +321,8 @@ func (m *sessionManager) StartSession(ctx context.Context, req startSessionReque
 		IsMuted:    req.user.mute,
 		IsDeafened: req.user.deaf,
 	})
+	// before Remove, which takes the session lock (see lock order)
+	unlock()
 	if err != nil {
 		// without a participant, the first tick would silently end the session as empty
 		if _, endErr := m.endSession(ctx, session); endErr != nil {
