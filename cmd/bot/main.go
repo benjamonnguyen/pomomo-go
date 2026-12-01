@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/gateway"
 	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/disgo/sharding"
 	"github.com/disgoorg/disgo/voice"
 	_ "modernc.org/sqlite"
 )
@@ -49,18 +51,18 @@ func main() {
 		log.Fatal(err)
 	}
 	var dbURL, botToken, botName string
-	var shardID, shardCnt string
+	var shardIDs, shardCnt string
 	var logLvl, logFile string
 	panicif(conf.GetMany([]cfg.Key{
 		pomomo.DatabaseURLKey,
 		pomomo.BotTokenKey,
 		pomomo.BotNameKey,
-		pomomo.ShardIDKey,
+		pomomo.ShardIDsKey,
 		pomomo.ShardCountKey,
 		pomomo.LogLevelKey,
 		pomomo.LogFileKey,
 	}, &dbURL, &botToken, &botName,
-		&shardID, &shardCnt, &logLvl, &logFile))
+		&shardIDs, &shardCnt, &logLvl, &logFile))
 
 	// logger
 	log.SetReportCaller(true)
@@ -105,19 +107,22 @@ func main() {
 	gatewayOpts := []gateway.ConfigOpt{
 		gateway.WithIntents(gateway.IntentGuilds, gateway.IntentGuildVoiceStates),
 	}
-	if shardCnt != "" {
-		n, err := strconv.Atoi(shardCnt)
-		panicif(err)
-		gatewayOpts = append(gatewayOpts, gateway.WithShardCount(n))
-	}
-	if shardID != "" {
-		n, err := strconv.Atoi(shardID)
-		panicif(err)
-		gatewayOpts = append(gatewayOpts, gateway.WithShardID(n))
+	// sharded: one process runs several shards, e.g. shards 0,2 of 4 share a db
+	shards, err := parseShards(shardIDs, shardCnt)
+	panicif(err)
+	connOpt := bot.WithGatewayConfigOpts(gatewayOpts...)
+	if len(shards) > 0 {
+		n, _ := strconv.Atoi(shardCnt)
+		connOpt = bot.WithShardManagerConfigOpts(
+			sharding.WithShardIDs(shards...),
+			sharding.WithShardCount(n),
+			sharding.WithAutoScaling(false),
+			sharding.WithGatewayConfigOpts(gatewayOpts...),
+		)
 	}
 	cl, err := disgoorg.New(botToken,
 		bot.WithLogger(disgo.NewLogger(log.Default())), // after log output/level are set
-		bot.WithGatewayConfigOpts(gatewayOpts...),
+		connOpt,
 		bot.WithCacheConfigOpts(cache.WithCaches(cache.FlagGuilds, cache.FlagVoiceStates)),
 		bot.WithRestClientConfigOpts(
 			rest.WithHTTPClient(&http.Client{Timeout: (20 * time.Second)}),
@@ -273,7 +278,16 @@ func main() {
 	)
 
 	// start up
-	if err := cl.OpenGateway(initTimeout); err != nil {
+	if len(shards) > 0 {
+		// failed shards are only logged by the shard manager
+		panicif(cl.OpenShardManager(initTimeout))
+		for _, id := range shards {
+			if s := cl.ShardManager.Shard(id); s == nil || s.Status() != gateway.StatusReady {
+				log.Fatal("Error opening shard", "shardID", id, "shardCount", shardCnt)
+			}
+		}
+		log.Info("opened shards", "ids", shards, "count", shardCnt)
+	} else if err := cl.OpenGateway(initTimeout); err != nil {
 		log.Fatal("Error opening connection", "err", err)
 	}
 	panicif(pm.RestoreCache(initTimeout))
@@ -430,4 +444,27 @@ func panicif(err error) {
 	if err != nil {
 		panic(err)
 	}
+}
+
+// parseShards returns the shard IDs this process runs; none means an unsharded gateway.
+func parseShards(ids, count string) ([]int, error) {
+	if ids == "" && count == "" {
+		return nil, nil
+	}
+	n, err := strconv.Atoi(count)
+	if err != nil || n < 1 {
+		return nil, fmt.Errorf("invalid %s %q", pomomo.ShardCountKey, count)
+	}
+	if ids == "" {
+		return nil, fmt.Errorf("%s is required with %s", pomomo.ShardIDsKey, pomomo.ShardCountKey)
+	}
+	var shards []int
+	for _, s := range strings.Split(ids, ",") {
+		id, err := strconv.Atoi(strings.TrimSpace(s))
+		if err != nil || id < 0 || id >= n {
+			return nil, fmt.Errorf("invalid shard ID %q for shard count %d", s, n)
+		}
+		shards = append(shards, id)
+	}
+	return shards, nil
 }
