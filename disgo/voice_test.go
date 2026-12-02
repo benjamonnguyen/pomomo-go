@@ -1,6 +1,7 @@
 package disgo
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -222,8 +223,16 @@ func TestSendOpusAudioReusesConn(t *testing.T) {
 	}
 	conn := vm.conns[555]
 	conn.mu.Lock()
-	if len(conn.sent) != 6 {
-		t.Errorf("expected 6 frames sent, got %d", len(conn.sent))
+	// lead-in silence only on the fresh conn
+	leadIn := int(leadInSilence / (voice.OpusFrameSizeMs * time.Millisecond))
+	if len(conn.sent) != leadIn+6 {
+		t.Errorf("expected %d frames sent, got %d", leadIn+6, len(conn.sent))
+	}
+	for i, f := range conn.sent {
+		silent := bytes.Equal(f, voice.SilenceAudioFrame)
+		if silent != (i < leadIn) {
+			t.Fatalf("frame %d: silent=%t, want lead-in silence only before the first alert", i, silent)
+		}
 	}
 	conn.mu.Unlock()
 

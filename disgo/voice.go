@@ -25,6 +25,10 @@ const (
 	// daveReadyTimeout bounds how long an alert waits on top of its own length,
 	// since the audio sender doesn't pull frames until the DAVE session is ready.
 	daveReadyTimeout = 10 * time.Second
+	// leadInSilence plays before audio on a fresh voice conn. Listeners drop the first frames
+	// until they've executed the DAVE transition with the bot's key and mapped its SSRC,
+	// which cut off the start of a session's first alert.
+	leadInSilence = time.Second
 )
 
 // ErrVoiceStateNotFound means the member isn't connected to voice in a loaded guild.
@@ -179,9 +183,12 @@ func (a *Adapter) SendOpusAudio(ctx context.Context, packets [][]byte, gID strin
 	l.Lock()
 	defer l.Unlock()
 
-	conn, err := a.conn(ctx, ids[0], ids[1])
+	conn, opened, err := a.conn(ctx, ids[0], ids[1])
 	if err != nil {
 		return err
+	}
+	if opened {
+		packets = withLeadIn(packets)
 	}
 
 	p := newFrameProvider(packets)
@@ -266,12 +273,23 @@ func daveProtocolVersion(s godave.Session) int {
 	return -1
 }
 
-// conn returns a ready voice connection to channel cid, (re)opening it if needed. Caller holds the guild lock.
-func (a *Adapter) conn(ctx context.Context, gid, cid snowflake.ID) (voice.Conn, error) {
-	conn := a.vm.GetConn(gid)
+// withLeadIn prepends leadInSilence of silence frames to packets.
+func withLeadIn(packets [][]byte) [][]byte {
+	n := int(leadInSilence / (voice.OpusFrameSizeMs * time.Millisecond))
+	frames := make([][]byte, 0, n+len(packets))
+	for range n {
+		frames = append(frames, voice.SilenceAudioFrame)
+	}
+	return append(frames, packets...)
+}
+
+// conn returns a ready voice connection to channel cid, (re)opening it if needed; opened reports a new conn.
+// Caller holds the guild lock.
+func (a *Adapter) conn(ctx context.Context, gid, cid snowflake.ID) (conn voice.Conn, opened bool, err error) {
+	conn = a.vm.GetConn(gid)
 	if conn != nil {
 		if ch := conn.ChannelID(); ch != nil && *ch == cid && conn.Gateway().Status() == voice.StatusReady {
-			return conn, nil
+			return conn, false, nil
 		}
 		closeCtx, cancel := context.WithTimeout(context.Background(), voiceCloseTimeout)
 		conn.Close(closeCtx)
@@ -285,9 +303,9 @@ func (a *Adapter) conn(ctx context.Context, gid, cid snowflake.ID) (voice.Conn, 
 		closeCtx, cancel := context.WithTimeout(context.Background(), voiceCloseTimeout)
 		conn.Close(closeCtx)
 		cancel()
-		return nil, fmt.Errorf("failed opening voice conn: %w", err)
+		return nil, false, fmt.Errorf("failed opening voice conn: %w", err)
 	}
-	return conn, nil
+	return conn, true, nil
 }
 
 // CloseVoice disconnects from voice in guild gID, if connected.
