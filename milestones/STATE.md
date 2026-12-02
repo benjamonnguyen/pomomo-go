@@ -11,7 +11,7 @@
 ## Since deploy (not deployed)
 
 - `snysrxqu` (2026-12-02): `/start` checks Mute/Deafen Members in the voice channel (3 REST calls), forces `NoMute`/`NoDeafen` when missing, and sends the starter an ephemeral notice. `Adapter.UpdateVoiceState` only sends fields that differ from the cached voice state and skips no-ops, so restores no longer 50013 → detach in guilds without permissions. To verify after deploy: `/start` in a guild without Mute Members (expect the notice, and no `failed to shush` / `failed to restore voice state` lines).
-- Open: DAVE MLS group loops at epoch 1 in one channel (bot0, 2026-12-02 07:55–12:18) and `dave ready: false` alert failures. The candidate fixes are reconnecting voice after a failed alert, or the golibdave fallback (`M01/FOLLOWUP-01.md`).
+- `qsomwysq` (2026-12-02): DAVE switched from dave-go to golibdave (Discord's libdave v1.1.0 through cgo), with no fallback. This followed dave-go's MLS group looping at epoch 1 in one channel (bot0, 2026-12-02 07:55–12:18) and the `dave ready: false` alert failures. `disgo.DaveSessionCreateFunc(golibdave.NewSession)` keeps Ready true on protocol 0 (passthrough). The image is now trixie (115MB), because the prebuilt libdave.so needs glibc 2.38 and GLIBCXX_3.4.32. Local test image `pomomo-bot:golibdave-test` (1fc275a2d7a6). To verify after deploy: alerts are audible in a DAVE channel, including after a second user joins or leaves (FOLLOWUP-01 V06/V09), and there are no `dave ready: false` lines.
 
 ## Deploy / rollback
 
@@ -27,7 +27,8 @@
 
 ## Decisions
 
-- M01: disgo v0.20.0, dave-go v0.5.1 (golibdave fallback in FOLLOWUP-01), `go` 1.26.0, `golang:1.26-alpine`, `CGO_ENABLED=0`; adapter package `disgo/`; async event dispatch; one voice conn per guild per session.
+- M01: disgo v0.20.0, `go` 1.26.0; adapter package `disgo/`; async event dispatch; one voice conn per guild per session.
+- 2026-12-02: DAVE via golibdave v0.3.0 + libdave v1.1.0 (pinned to godave's `release.txt`; v1.3.0 changes the C API's memory ownership to `daveFree`). Builds need `CGO_ENABLED=1` and `golang:1.26-trixie` / `debian:trixie-slim`.
 - M02 (details in `M02/PLAN.md`):
   - Stats are per server. A user gets credit only for full pomodoros completed while attached to the session's voice channel.
   - Active days are UTC days; windows are rolling 7/30/90 days.
@@ -49,4 +50,5 @@
 - Unexplained 2026-11-19 ops events (double start at 20:27, ungraceful recreate at 20:37) were never root-caused. Check `docker logs` and `journalctl -u docker` on starling if they recur.
 - Local test image `pomomo-bot:m01-test` exists (not pushed); safe to `docker rmi`.
 - The sandbox's Go build cache is read-only: use `GOCACHE=$TMPDIR/gocache`. `go mod tidy` needs the sandbox disabled, because the module cache is read-only.
+- Local `go build`/`go test ./cmd/bot` needs cgo and libdave: point `PKG_CONFIG_PATH` at a `dave.pc` (`libdave_install.sh v1.1.0` from godave installs one to `~/.local`). `disgo/` stays pure Go.
 - `docker build` needs the sandbox disabled (docker socket). Build from the parent dir: `docker build -f pomomo-go/cmd/bot/Dockerfile .`

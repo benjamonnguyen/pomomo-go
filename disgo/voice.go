@@ -17,7 +17,6 @@ import (
 	"github.com/disgoorg/godave"
 	"github.com/disgoorg/omit"
 	"github.com/disgoorg/snowflake/v2"
-	davesession "github.com/thomas-vilte/dave-go/session"
 )
 
 const (
@@ -203,23 +202,66 @@ func (a *Adapter) SendOpusAudio(ctx context.Context, packets [][]byte, gID strin
 	}
 }
 
-// DaveSessionCreateFunc creates dave-go sessions for the voice manager.
-// The audio sender gates on Ready, but dave-go's Ready stays false forever on channels
-// without E2EE (protocol version 0), so Ready reports whether frames can be sent instead.
-func DaveSessionCreateFunc() godave.SessionCreateFunc {
+// DaveSessionCreateFunc wraps create (golibdave.NewSession in prod) for the voice manager.
+// The audio sender gates on Ready, but a DAVE session's Ready stays false forever on channels
+// without E2EE (protocol version 0), where frames are sent in passthrough - so Ready is true there.
+func DaveSessionCreateFunc(create godave.SessionCreateFunc) godave.SessionCreateFunc {
 	return func(l *slog.Logger, uid godave.UserID, cb godave.Callbacks) godave.Session {
-		return daveSession{davesession.New(uid, cb, davesession.WithLogger(l))}
+		return &daveSession{Session: create(l, uid, cb), pending: make(map[uint16]uint16)}
 	}
 }
 
-type daveSession struct{ *davesession.Session }
+// daveSession tracks the protocol version the same way the session applies it:
+// on select protocol ack, and on executing a prepared transition.
+type daveSession struct {
+	godave.Session
 
-func (s daveSession) Ready() bool { return !s.ShouldHoldFrames() }
+	mu      sync.Mutex
+	version uint16
+	pending map[uint16]uint16 // transition ID -> protocol version
+}
 
-// daveProtocolVersion returns the session's negotiated DAVE protocol version, or -1 if unknown.
+func (s *daveSession) Ready() bool {
+	s.mu.Lock()
+	passthrough := s.version == 0
+	s.mu.Unlock()
+	return passthrough || s.Session.Ready()
+}
+
+func (s *daveSession) protocolVersion() uint16 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.version
+}
+
+func (s *daveSession) OnSelectProtocolAck(protocolVersion uint16) {
+	s.mu.Lock()
+	s.version = protocolVersion
+	s.mu.Unlock()
+	s.Session.OnSelectProtocolAck(protocolVersion)
+}
+
+func (s *daveSession) OnDavePrepareTransition(transitionID uint16, protocolVersion uint16) {
+	s.mu.Lock()
+	s.pending[transitionID] = protocolVersion
+	s.mu.Unlock()
+	s.Session.OnDavePrepareTransition(transitionID, protocolVersion)
+}
+
+func (s *daveSession) OnDaveExecuteTransition(transitionID uint16) {
+	s.mu.Lock()
+	if v, ok := s.pending[transitionID]; ok {
+		s.version = v
+		delete(s.pending, transitionID)
+	}
+	s.mu.Unlock()
+	s.Session.OnDaveExecuteTransition(transitionID)
+}
+
+// daveProtocolVersion returns the session's protocol version, or -1 if unknown.
 func daveProtocolVersion(s godave.Session) int {
-	if ds, ok := s.(daveSession); ok {
-		return int(ds.State().ProtocolVersion)
+	if ds, ok := s.(*daveSession); ok {
+		return int(ds.protocolVersion())
 	}
 	return -1
 }

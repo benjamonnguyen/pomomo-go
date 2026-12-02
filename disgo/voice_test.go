@@ -274,11 +274,24 @@ func TestSendOpusAudioCtxCancelWhileDaveNotReady(t *testing.T) {
 	}
 }
 
-func TestDaveSessionReady(t *testing.T) {
-	s := DaveSessionCreateFunc()(slog.New(slog.DiscardHandler), "1", godave.Callbacks(nil))
-	defer s.Close() //nolint
+// recordingDave is never ready by itself, like a libdave session before its first epoch.
+type recordingDave struct {
+	godave.Session
+	executed []uint16
+}
 
-	// no E2EE on the channel: dave-go's own Ready would stay false forever
+func (d *recordingDave) Ready() bool                            { return false }
+func (d *recordingDave) OnSelectProtocolAck(uint16)             {}
+func (d *recordingDave) OnDavePrepareTransition(uint16, uint16) {}
+func (d *recordingDave) OnDaveExecuteTransition(id uint16)      { d.executed = append(d.executed, id) }
+
+func TestDaveSessionReady(t *testing.T) {
+	inner := &recordingDave{}
+	s := DaveSessionCreateFunc(func(*slog.Logger, godave.UserID, godave.Callbacks) godave.Session {
+		return inner
+	})(slog.New(slog.DiscardHandler), "1", godave.Callbacks(nil))
+
+	// no E2EE on the channel: the session's own Ready would stay false forever
 	s.OnSelectProtocolAck(0)
 	if !s.Ready() {
 		t.Fatal("want ready on protocol version 0")
@@ -291,6 +304,19 @@ func TestDaveSessionReady(t *testing.T) {
 	s.OnSelectProtocolAck(1)
 	if s.Ready() {
 		t.Fatal("want not ready during handshake")
+	}
+
+	// downgrade applies on execute, not prepare
+	s.OnDavePrepareTransition(7, 0)
+	if s.Ready() {
+		t.Fatal("want not ready before the downgrade executes")
+	}
+	s.OnDaveExecuteTransition(7)
+	if !s.Ready() || daveProtocolVersion(s) != 0 {
+		t.Fatal("want passthrough after the downgrade executes")
+	}
+	if len(inner.executed) != 1 || inner.executed[0] != 7 {
+		t.Fatalf("execute not forwarded: %v", inner.executed)
 	}
 	if v := daveProtocolVersion(noopDave()); v != -1 {
 		t.Fatalf("got protocol version %d for noop session, want -1", v)
