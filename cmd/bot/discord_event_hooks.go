@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/benjamonnguyen/pomomo-go"
@@ -228,6 +229,24 @@ func StartSession(ctx context.Context, sessionManager SessionManager, dm Discord
 		return true
 	}
 
+	// don't shush without permission - it would fail at every interval
+	var missingPerms, missingActions []string
+	if !settings.NoMute || !settings.NoDeafen {
+		canMute, canDeafen, err := vsa.ShushPermissions(guildID, vs.ChannelID)
+		if err != nil {
+			log.Warn("failed to check shush permissions", "gid", guildID, "cid", vs.ChannelID, "err", err)
+		} else {
+			if !settings.NoMute && !canMute {
+				settings.NoMute = true
+				missingPerms, missingActions = append(missingPerms, "**Mute Members**"), append(missingActions, "muted")
+			}
+			if !settings.NoDeafen && !canDeafen {
+				settings.NoDeafen = true
+				missingPerms, missingActions = append(missingPerms, "**Deafen Members**"), append(missingActions, "deafened")
+			}
+		}
+	}
+
 	session, err = sessionManager.StartSession(ctx, startSessionRequest{
 		guildID:   guildID,
 		textCID:   channelID,
@@ -255,6 +274,13 @@ func StartSession(ctx context.Context, sessionManager SessionManager, dm Discord
 
 	if err := pinner.PinMessage(msg.ChannelID, msg.ID); err != nil {
 		log.Error("failed to pin message", "err", err)
+	}
+	if len(missingPerms) > 0 {
+		content := fmt.Sprintf("Pomomo is missing the %s permission in <#%s>, so participants won't be %s during pomodoros.",
+			strings.Join(missingPerms, " and "), vs.ChannelID, strings.Join(missingActions, " or "))
+		if _, err := dm.EphemeralFollowup(it, TextDisplay(content)); err != nil {
+			log.Error("failed to send missing permissions message", "err", err)
+		}
 	}
 	// TODO SessionManager goroutine to update stats with lesser frequency
 

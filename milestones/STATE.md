@@ -8,6 +8,11 @@
 - `xwsssnky` busy_timeout (5s, through a modernc connection hook) · `smrlqylv` detach instead of delete when session-end unmute fails, and detached rows matched per guild (`Get`, `DetachFromChannel` and `UpdateVoiceState` now take `gid`) · `xrxpmlvm` `RestoreCache` detaches orphans · `wpuxwumu` prune detached participants after 30 days (startup, then daily) · `uosummuz` lock order documented, StartSession failure-path inversion and update-loop race fixed · `ztzkstpv` wait ≤30s for guilds before restoring, and hold events and interactions until restored · `otpswvmr` restored sessions' duration excludes downtime (heartbeat on `updated_at`, plus a `downtime` column) · `tztxkumy` pomodoro min 1 · `novtynvu` no ffmpeg, `Dockerfile.dockerignore` · `wrwysyuz` 6 shards.
 - Shards: `POMOMO_SHARD_COUNT=6`; `.env.prod0` = `0,2,4`, `.env.prod1` = `1,3,5`. The count must stay even, or the guilds get split across the two DBs. Start bot-0, wait for `opened shards`, then start bot-1.
 
+## Since deploy (not deployed)
+
+- `snysrxqu` (2026-12-02): `/start` checks Mute/Deafen Members in the voice channel (3 REST calls), forces `NoMute`/`NoDeafen` when missing, and sends the starter an ephemeral notice. `Adapter.UpdateVoiceState` only sends fields that differ from the cached voice state and skips no-ops, so restores no longer 50013 → detach in guilds without permissions. To verify after deploy: `/start` in a guild without Mute Members (expect the notice, and no `failed to shush` / `failed to restore voice state` lines).
+- Open: DAVE MLS group loops at epoch 1 in one channel (bot0, 2026-12-02 07:55–12:18) and `dave ready: false` alert failures. The candidate fixes are reconnecting voice after a failed alert, or the golibdave fallback (`M01/FOLLOWUP-01.md`).
+
 ## Deploy / rollback
 
 - Running: starling's local `:latest` = `:todo-2026-12-01` (starling ID 70ac14cc0813), built from jj `wrwysyuz`. Backups taken with the bots stopped: `backups/bot{0,1}-2026-12-01-1716-pre-todo.db` and `backups/env.prod{0,1}-2026-12-01-1716` (4-shard env). **Rolling back to an older image needs the pre-todo DBs restored (migration 000006) and the 4-shard env files.**

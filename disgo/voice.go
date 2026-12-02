@@ -54,16 +54,71 @@ func NewAdapter(r rest.Rest, caches cache.Caches, vm voice.Manager) *Adapter {
 	}
 }
 
+// UpdateVoiceState server mutes/deafens a member, sending only the fields that differ from the cached voice state,
+// so a session that never shushed (e.g. missing permissions) doesn't need Mute/Deafen Members to restore.
 func (a *Adapter) UpdateVoiceState(gid, uid string, mute, deaf bool) error {
 	ids, err := ParseIDs(gid, uid)
 	if err != nil {
 		return err
 	}
-	_, err = a.rest.UpdateMember(ids[0], ids[1], discord.MemberUpdate{
+	update := discord.MemberUpdate{
 		Mute: &mute,
 		Deaf: &deaf,
-	})
+	}
+	if vs, ok := a.caches.VoiceState(ids[0], ids[1]); ok {
+		if vs.GuildMute == mute {
+			update.Mute = nil
+		}
+		if vs.GuildDeaf == deaf {
+			update.Deaf = nil
+		}
+		if update.Mute == nil && update.Deaf == nil {
+			return nil
+		}
+	}
+	_, err = a.rest.UpdateMember(ids[0], ids[1], update)
 	return err
+}
+
+// ShushPermissions reports whether the bot can server mute and deafen members in voice channel cid.
+func (a *Adapter) ShushPermissions(gid string, cid pomomo.VoiceChannelID) (mute, deafen bool, err error) {
+	ids, err := ParseIDs(gid, string(cid))
+	if err != nil {
+		return false, false, err
+	}
+	self, ok := a.caches.SelfUser()
+	if !ok {
+		return false, false, errors.New("self user not cached")
+	}
+	ch, err := a.rest.GetChannel(ids[1])
+	if err != nil {
+		return false, false, err
+	}
+	gch, ok := ch.(discord.GuildChannel)
+	if !ok {
+		return false, false, fmt.Errorf("channel %s isn't a guild channel", cid)
+	}
+	member, err := a.rest.GetMember(ids[0], self.ID)
+	if err != nil {
+		return false, false, err
+	}
+	roles, err := a.rest.GetRoles(ids[0])
+	if err != nil {
+		return false, false, err
+	}
+	perms := channelPermissions(gch, *member, roles)
+	return perms.Has(discord.PermissionMuteMembers), perms.Has(discord.PermissionDeafenMembers), nil
+}
+
+// channelPermissions resolves member's permissions in channel, reusing disgo's cache logic on a throwaway role cache.
+// The bot is never the guild owner, so the guild itself isn't needed.
+func channelPermissions(channel discord.GuildChannel, member discord.Member, roles []discord.Role) discord.Permissions {
+	c := cache.New(cache.WithCaches(cache.FlagRoles))
+	for _, r := range roles {
+		r.GuildID = member.GuildID
+		c.AddRole(r)
+	}
+	return c.MemberPermissionsInChannel(channel, member)
 }
 
 // MoveMember moves a member into the voice channel cid.

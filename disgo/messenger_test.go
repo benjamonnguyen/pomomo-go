@@ -190,3 +190,17 @@ func TestMessengerFollowupWithFiles(t *testing.T) {
 		t.Errorf("unexpected payload: %s", payload)
 	}
 }
+
+func TestMessengerEphemeralFollowup(t *testing.T) {
+	m, reqs := newTestMessenger(t)
+	if _, err := m.EphemeralFollowup(testInteraction(t), discord.TextDisplayComponent{Content: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	got := reqs()
+	if len(got) != 1 || got[0].Method != http.MethodPost || !strings.HasSuffix(got[0].Path, "/webhooks/444/tok") {
+		t.Fatalf("unexpected requests: %+v", got)
+	}
+	if f := flagsOf(t, got[0].Body); !f.Has(discord.MessageFlagEphemeral) || !f.Has(discord.MessageFlagIsComponentsV2) {
+		t.Errorf("expected ephemeral components v2 flags, got %v", f)
+	}
+}

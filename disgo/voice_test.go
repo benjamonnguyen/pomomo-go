@@ -2,6 +2,7 @@ package disgo
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -293,5 +294,65 @@ func TestDaveSessionReady(t *testing.T) {
 	}
 	if v := daveProtocolVersion(noopDave()); v != -1 {
 		t.Fatalf("got protocol version %d for noop session, want -1", v)
+	}
+}
+
+func TestAdapterUpdateVoiceStateSkipsUnchanged(t *testing.T) {
+	m, reqs := newTestMessenger(t)
+	caches := cache.New(cache.WithCaches(cache.FlagVoiceStates))
+	cid := snowflake.ID(777)
+	caches.AddVoiceState(discord.VoiceState{GuildID: 555, UserID: 666, ChannelID: &cid, GuildMute: true})
+	a := NewAdapter(m.rest, caches, nil)
+
+	// already muted and not deafened - nothing to send
+	if err := a.UpdateVoiceState("555", "666", true, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := reqs(); len(got) != 0 {
+		t.Fatalf("expected no requests, got %+v", got)
+	}
+	// only deaf changed
+	if err := a.UpdateVoiceState("555", "666", true, true); err != nil {
+		t.Fatal(err)
+	}
+	got := reqs()
+	if len(got) != 1 {
+		t.Fatalf("unexpected requests: %+v", got)
+	}
+	if _, ok := got[0].Body["mute"]; ok || got[0].Body["deaf"] != true {
+		t.Errorf("expected only deaf in body: %v", got[0].Body)
+	}
+}
+
+func TestChannelPermissions(t *testing.T) {
+	const gid, botID, roleID = snowflake.ID(555), snowflake.ID(666), snowflake.ID(888)
+	member := discord.Member{User: discord.User{ID: botID}, GuildID: gid, RoleIDs: []snowflake.ID{roleID}}
+	roles := []discord.Role{
+		{ID: gid, Permissions: discord.PermissionViewChannel},
+		{ID: roleID, Permissions: discord.PermissionMuteMembers | discord.PermissionDeafenMembers},
+	}
+	channel := func(t *testing.T, overwrites string) discord.GuildChannel {
+		t.Helper()
+		var u discord.UnmarshalChannel
+		if err := json.Unmarshal([]byte(`{"id":"777","type":2,"guild_id":"555","permission_overwrites":`+overwrites+`}`), &u); err != nil {
+			t.Fatal(err)
+		}
+		return u.Channel.(discord.GuildChannel)
+	}
+
+	perms := channelPermissions(channel(t, `[]`), member, roles)
+	if !perms.Has(discord.PermissionMuteMembers) || !perms.Has(discord.PermissionDeafenMembers) {
+		t.Errorf("expected role permissions, got %v", perms)
+	}
+
+	// the voice channel denies Deafen Members to the bot's role
+	perms = channelPermissions(channel(t, `[{"id":"888","type":0,"allow":"0","deny":"8388608"}]`), member, roles)
+	if !perms.Has(discord.PermissionMuteMembers) || perms.Has(discord.PermissionDeafenMembers) {
+		t.Errorf("expected deafen denied by overwrite, got %v", perms)
+	}
+
+	perms = channelPermissions(channel(t, `[]`), discord.Member{User: discord.User{ID: botID}, GuildID: gid}, roles)
+	if perms.Has(discord.PermissionMuteMembers) || perms.Has(discord.PermissionDeafenMembers) {
+		t.Errorf("expected no shush permissions without the role, got %v", perms)
 	}
 }

@@ -49,6 +49,14 @@ func (m *Messenger) Respond(it discord.Interaction, wait bool, components ...dis
 	return nil, nil
 }
 
+// EphemeralFollowup sends a message only the interaction's user can see, after the interaction was responded to.
+func (m *Messenger) EphemeralFollowup(it discord.Interaction, components ...discord.LayoutComponent) (*discord.Message, error) {
+	return m.rest.CreateFollowupMessage(it.ApplicationID(), it.Token(), discord.MessageCreate{
+		Flags:      discord.MessageFlagIsComponentsV2 | discord.MessageFlagEphemeral,
+		Components: components,
+	})
+}
+
 func (m *Messenger) EditResponse(it discord.Interaction, components ...discord.LayoutComponent) (*discord.Message, error) {
 	return m.rest.UpdateInteractionResponse(it.ApplicationID(), it.Token(), discord.MessageUpdate{
 		Components: &components,

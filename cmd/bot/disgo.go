@@ -16,6 +16,7 @@ type DiscordMessenger interface {
 	EditChannelMessage(cID pomomo.TextChannelID, messageID string, components ...discord.LayoutComponent) (*discord.Message, error)
 	Respond(it discord.Interaction, wait bool, components ...discord.LayoutComponent) (*discord.Message, error)
 	EditResponse(it discord.Interaction, components ...discord.LayoutComponent) (*discord.Message, error)
+	EphemeralFollowup(it discord.Interaction, components ...discord.LayoutComponent) (*discord.Message, error)
 	DeferMessageCreate(it discord.Interaction, ephemeral bool) (disgo.Followup, error)
 	DeferMessageUpdate(it discord.Interaction) (disgo.Followup, error)
 	FollowupWithFiles(it discord.Interaction, files []*discord.File, components ...discord.LayoutComponent) (*discord.Message, error)

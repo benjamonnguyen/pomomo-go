@@ -447,6 +447,7 @@ type VoiceStateAdapter interface {
 	UpdateVoiceState(gid, uid string, mute, deaf bool) error
 	GetVoiceState(gid, uid string) (pomomo.VoiceState, error)
 	MoveMember(gid, uid string, cid pomomo.VoiceChannelID) error
+	ShushPermissions(gid string, cid pomomo.VoiceChannelID) (mute, deafen bool, err error)
 }
 
 func unpinMessage(p MessagePinner, cid pomomo.TextChannelID, messageID string) error {
